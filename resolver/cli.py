@@ -1,0 +1,47 @@
+"""Helper commands.
+
+    python -m resolver.cli check     # verify the configured LLM works, including tool calling
+    python -m resolver.cli models    # list models available to your key
+    python -m resolver.cli seed      # rebuild the sample service database and logs
+"""
+import json
+import subprocess
+import sys
+
+from resolver import config
+
+
+def check() -> None:
+    from resolver.llm import get_llm
+
+    s = config.settings
+    print(f"provider={s.llm_provider} model={s.llm_model} base_url={s.llm_base_url} key={'set' if s.llm_api_key else 'MISSING'}")
+    client = get_llm()
+    tools = [{"type": "function", "function": {"name": "get_weather", "description": "Get weather for a city",
+                                               "parameters": {"type": "object", "properties": {"city": {"type": "string"}},
+                                                              "required": ["city"]}}}]
+    msgs = [{"role": "user", "content": "What's the weather in Pune? Use the tool."}]
+    r = client.chat(msgs, tools)
+    print(f"1) tool call: {[(c.name, c.arguments) for c in r.tool_calls]}  ({r.latency_ms} ms, {r.prompt_tokens}+{r.completion_tokens} tokens)")
+    if not r.tool_calls:
+        sys.exit("The model did not call the tool. Pick a model with function-calling support (see README).")
+    msgs.append(r.assistant_message)
+    for c in r.tool_calls:
+        msgs.append({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": json.dumps({"temp_c": 31, "sky": "clear"})})
+    r2 = client.chat(msgs, tools)
+    print(f"2) final answer after tool result: {r2.content!r}")
+    print("OK: the provider supports the multi-step tool calling the agent needs.")
+
+
+def models() -> None:
+    from resolver.llm.openai_compat import OpenAICompatClient
+    for m in OpenAICompatClient.shared(config.settings).list_models():
+        print(m)
+
+
+def seed() -> None:
+    subprocess.run([sys.executable, str(config.settings.sandbox_source / "seed.py")], check=True)
+
+
+if __name__ == "__main__":
+    {"check": check, "models": models, "seed": seed}.get(sys.argv[1] if len(sys.argv) > 1 else "check", check)()

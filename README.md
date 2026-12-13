@@ -89,4 +89,10 @@ tests/                    platform tests
 ## Deploying
 
 `Dockerfile` builds a self-contained image (`docker build -t resolver . && docker run -p 8000:8000 -e GEMINI_API_KEY=... resolver`).
-`render.yaml` deploys it on Render's free tier: set `GEMINI_API_KEY` in the dashboard.
+- **Hugging Face Spaces (free, no card), used for the live demo:**
+  1. Create a Docker Space.
+  2. In its settings, add the secret `GEMINI_API_KEY` and the variable `LLM_PROVIDER=gemini`.
+  3. Run `bash scripts/push_hf_space.sh https://huggingface.co/spaces/<user>/<space>`.
+- **Render:** `render.yaml` deploys it on the free instance type. Set `GEMINI_API_KEY` in the dashboard.
+  Render may ask for a card to verify your account.
+- The data is demo data and resets whenever the container restarts.

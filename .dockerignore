@@ -1,0 +1,10 @@
+.env
+.venv/
+data/
+**/__pycache__/
+.pytest_cache/
+*.pdf
+.git/
+sandbox/collections_service/data/
+sandbox/collections_service/logs/
+evals/results/*.json

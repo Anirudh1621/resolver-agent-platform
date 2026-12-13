@@ -1,0 +1,11 @@
+# One-click deploy on Render's free web service tier (https://render.com). Set GEMINI_API_KEY in the dashboard.
+services:
+  - type: web
+    name: resolver
+    runtime: docker
+    plan: free
+    envVars:
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false

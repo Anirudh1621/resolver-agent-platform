@@ -8,6 +8,7 @@ nothing about the path is hard-coded. The orchestrator only enforces budgets, sa
   - LLM failures -> input is kept, case marked for automatic retry, user informed
   - every LLM call and tool call is logged (tokens, latency, cost, result) for observability and audit
 """
+import re
 import threading
 import uuid
 from collections import Counter
@@ -84,6 +85,15 @@ def _log_llm(case_id, turn_id, model, resp=None, error=None, latency_ms=0):
                             "prompt_tokens": pt, "completion_tokens": ct,
                             "latency_ms": resp.latency_ms if resp else latency_ms, "cost_usd": cost,
                             "ok": int(error is None), "error": error})
+
+
+_CALL_AS_TEXT = re.compile(r"\W*(\w+)\s*\(.*\)\W*", re.S)
+
+
+def _is_tool_call_text(text: str) -> bool:
+    """Small models sometimes 'reply' with a tool call written as text, e.g. set_status(status="...")."""
+    m = _CALL_AS_TEXT.fullmatch(text or "")
+    return bool(m and m.group(1) in registry.TOOLS)
 
 
 def _work_facts(case_id: int) -> str:
@@ -176,15 +186,22 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             final = ("I've spent my step budget for this round without reaching a conclusion. Everything I found is "
                      "in the activity log, and I've flagged the case for a human to review. Reply here to let me continue.")
 
+    if final and _is_tool_call_text(final):
+        db.audit("turn.reply_was_tool_call", {"text": final[:300]}, case_id=case_id, turn_id=turn_id, ok=False)
+        final = None
     if not final:
-        # Some models end a tool loop with an empty message: ask once for the reply, without tools.
-        messages.append({"role": "user", "content": "[SYSTEM EVENT] Now write your reply to the participants."})
+        # Some models end a tool loop with an empty message, or write a tool call as text: ask once for a
+        # plain-language reply, without tools.
+        messages.append({"role": "user", "content": "[SYSTEM EVENT] Now write your reply to the participants in plain "
+                                                    "language (no code, no tool calls): what you did and what happens next."})
         try:
             resp = llm.chat(messages, None)
             _log_llm(case_id, turn_id, resp.model, resp)
             final = (resp.content or "").strip()
         except LLMError as e:
             _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+        if _is_tool_call_text(final):
+            final = None
         final = final or "I've updated the case (see the activity log for details)."
 
     db.add_message(case_id, "agent", final, author_id="agent", meta={"turn_id": turn_id, "steps": steps})

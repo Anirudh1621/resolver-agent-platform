@@ -1,0 +1,114 @@
+"""Runtime configuration, read from environment variables (and a .env file if present)."""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover
+    load_dotenv = None
+
+ROOT = Path(__file__).resolve().parent.parent
+if load_dotenv:
+    load_dotenv(ROOT / ".env")
+
+# Free-tier friendly presets. Every one of them speaks the OpenAI-compatible
+# /chat/completions protocol, so a single adapter covers all of them.
+PROVIDER_PRESETS = {
+    "gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-flash-lite-latest",
+        "key_env": "GEMINI_API_KEY",
+        "min_interval_s": 6.5,  # free tier is ~10 requests/minute
+    },
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "openai/gpt-oss-120b",
+        "key_env": "GROQ_API_KEY",
+        "min_interval_s": 2.5,
+    },
+    "ollama": {
+        "base_url": "http://localhost:11434/v1",
+        "model": "qwen2.5:7b-instruct",
+        "key_env": "",
+        "min_interval_s": 0.0,
+    },
+    "openai_compatible": {
+        "base_url": "",
+        "model": "",
+        "key_env": "LLM_API_KEY",
+        "min_interval_s": 0.0,
+    },
+}
+
+
+def _bool(name: str, default: bool) -> bool:
+    v = os.environ.get(name)
+    return default if v is None else v.strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass
+class Settings:
+    llm_provider: str = field(default_factory=lambda: os.environ.get("LLM_PROVIDER", "gemini"))
+    llm_base_url: str = ""
+    llm_model: str = ""
+    llm_api_key: str = ""
+    llm_min_interval_s: float = 0.0
+    llm_timeout_s: float = field(default_factory=lambda: float(os.environ.get("LLM_TIMEOUT_S", "90")))
+    llm_max_retries: int = field(default_factory=lambda: int(os.environ.get("LLM_MAX_RETRIES", "4")))
+    # Unset by default: Gemini 3 models are tuned for their default temperature (lower values can cause looping).
+    llm_temperature: float | None = field(default_factory=lambda: float(os.environ["LLM_TEMPERATURE"])
+                                          if os.environ.get("LLM_TEMPERATURE") else None)
+    # Cost estimate per 1M tokens (free tiers are $0; set these to model a paid tier).
+    cost_per_mtok_in: float = field(default_factory=lambda: float(os.environ.get("LLM_COST_PER_MTOK_IN", "0")))
+    cost_per_mtok_out: float = field(default_factory=lambda: float(os.environ.get("LLM_COST_PER_MTOK_OUT", "0")))
+
+    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("RESOLVER_DATA_DIR", ROOT / "data")))
+    sandbox_source: Path = ROOT / "sandbox" / "collections_service"
+    kb_dir: Path = ROOT / "knowledge_base"
+
+    max_agent_steps: int = field(default_factory=lambda: int(os.environ.get("MAX_AGENT_STEPS", "24")))
+    max_fix_attempts: int = field(default_factory=lambda: int(os.environ.get("MAX_FIX_ATTEMPTS", "3")))
+    autofix_enabled: bool = field(default_factory=lambda: _bool("AUTOFIX_ENABLED", True))
+    test_timeout_s: int = field(default_factory=lambda: int(os.environ.get("TEST_TIMEOUT_S", "120")))
+    tool_result_max_chars: int = field(default_factory=lambda: int(os.environ.get("TOOL_RESULT_MAX_CHARS", "5000")))
+    history_messages: int = field(default_factory=lambda: int(os.environ.get("HISTORY_MESSAGES", "30")))
+    followup_interval_s: int = field(default_factory=lambda: int(os.environ.get("FOLLOWUP_INTERVAL_S", "60")))
+    background_workers: bool = field(default_factory=lambda: _bool("BACKGROUND_WORKERS", True))
+    approval_reminder_hours: float = field(default_factory=lambda: float(os.environ.get("APPROVAL_REMINDER_HOURS", "24")))
+
+    def __post_init__(self):
+        preset = PROVIDER_PRESETS.get(self.llm_provider, PROVIDER_PRESETS["openai_compatible"])
+        self.llm_base_url = os.environ.get("LLM_BASE_URL") or preset["base_url"]
+        self.llm_model = os.environ.get("LLM_MODEL") or preset["model"]
+        key_env = preset["key_env"]
+        self.llm_api_key = os.environ.get("LLM_API_KEY") or (os.environ.get(key_env, "") if key_env else "")
+        self.llm_min_interval_s = float(os.environ.get("LLM_MIN_INTERVAL_S", preset["min_interval_s"]))
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "resolver.db"
+
+    @property
+    def prod_sandbox(self) -> Path:
+        """The 'production' copy of the sample service the agent investigates (read-only for the agent)."""
+        return self.data_dir / "prod" / "collections_service"
+
+    @property
+    def workspaces_dir(self) -> Path:
+        return self.data_dir / "workspaces"
+
+    @property
+    def llm_configured(self) -> bool:
+        if self.llm_provider == "ollama":
+            return bool(self.llm_base_url and self.llm_model)
+        return bool(self.llm_base_url and self.llm_model and self.llm_api_key)
+
+
+settings = Settings()
+
+
+def reload_settings() -> Settings:
+    global settings
+    settings = Settings()
+    return settings

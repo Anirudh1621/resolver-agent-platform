@@ -1,0 +1,278 @@
+"""SQLite persistence: cases, conversation, workflow state, audit log, knowledge."""
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Iterable
+
+from resolver import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, title TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    requester_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new',
+    classification TEXT NOT NULL DEFAULT '{}',   -- {category, confidence, rationale, evidence, history:[...]}
+    facts TEXT NOT NULL DEFAULT '{}',            -- key -> {value, source, at, previous:[...]}
+    open_questions TEXT NOT NULL DEFAULT '[]',
+    summary TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'unknown',
+    duplicate_of INTEGER,
+    participants TEXT NOT NULL DEFAULT '[]',
+    busy INTEGER NOT NULL DEFAULT 0,
+    pending_retry INTEGER NOT NULL DEFAULT 0,
+    needs_human INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL,
+    author_type TEXT NOT NULL,        -- user | agent | event
+    author_id TEXT,
+    content TEXT NOT NULL,
+    meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    case_id INTEGER,
+    turn_id TEXT,
+    actor_type TEXT NOT NULL,         -- agent | user | system
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '{}',
+    ok INTEGER NOT NULL DEFAULT 1,
+    latency_ms INTEGER
+);
+CREATE TABLE IF NOT EXISTS llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL, case_id INTEGER, turn_id TEXT, model TEXT,
+    prompt_tokens INTEGER, completion_tokens INTEGER, latency_ms INTEGER,
+    cost_usd REAL, ok INTEGER NOT NULL, error TEXT
+);
+CREATE TABLE IF NOT EXISTS fix_attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, attempt_no INTEGER NOT NULL,
+    hypothesis TEXT NOT NULL, root_cause TEXT NOT NULL,
+    edits TEXT NOT NULL, changed_files TEXT NOT NULL, diff TEXT NOT NULL,
+    workspace TEXT NOT NULL, base_attempt_id INTEGER,
+    test_status TEXT NOT NULL DEFAULT 'not_run', test_output TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pull_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, attempt_id INTEGER NOT NULL,
+    title TEXT NOT NULL, description TEXT NOT NULL, diff TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', reviewer_id TEXT, review_comment TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, kind TEXT NOT NULL,
+    title TEXT NOT NULL, description TEXT NOT NULL,
+    acceptance_criteria TEXT NOT NULL DEFAULT '[]',
+    assignee_role TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo',
+    blocked_reason TEXT, depends_on TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prds (
+    case_id INTEGER PRIMARY KEY, version INTEGER NOT NULL, sections TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft', updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS prd_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, version INTEGER NOT NULL, sections TEXT NOT NULL,
+    decisions TEXT NOT NULL, change_note TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, topic TEXT NOT NULL, statement TEXT NOT NULL,
+    status TEXT NOT NULL,             -- proposed | agreed | superseded | rejected
+    source_user TEXT, agreed_by TEXT, superseded_by INTEGER,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, decision_id INTEGER NOT NULL,
+    existing_statement TEXT NOT NULL, proposed_statement TEXT NOT NULL,
+    raised_by TEXT, rationale TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', resolution TEXT, resolved_by TEXT, resolved_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, kind TEXT NOT NULL, subject_ref TEXT,
+    requested_role TEXT NOT NULL, summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, comment TEXT,
+    last_reminded_at TEXT, created_at TEXT NOT NULL, decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient TEXT NOT NULL,          -- user id, or role:<role>
+    case_id INTEGER, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS followups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, due_at TEXT NOT NULL, reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,               -- policy | doc | past_bug | prd | case_resolution | lesson
+    title TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL,
+    authority INTEGER NOT NULL DEFAULT 2,  -- 4 policy, 3 lesson/human, 2 doc, 1 case
+    status TEXT NOT NULL DEFAULT 'active', superseded_by TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, user_id TEXT NOT NULL, target TEXT NOT NULL,
+    verdict TEXT NOT NULL, correction TEXT, comment TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS faults (
+    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+JSON_COLUMNS = {
+    "classification", "facts", "open_questions", "participants", "meta", "details", "edits",
+    "changed_files", "acceptance_criteria", "depends_on", "sections", "decisions",
+}
+
+_local = threading.local()
+_lock = threading.RLock()
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _connect() -> sqlite3.Connection:
+    path = config.settings.db_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(path, timeout=30, check_same_thread=False, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA foreign_keys=OFF")
+    return c
+
+
+def conn() -> sqlite3.Connection:
+    """One connection per thread, re-created if the configured DB path changes (tests)."""
+    c = getattr(_local, "conn", None)
+    path = str(config.settings.db_path)
+    if c is None or getattr(_local, "path", None) != path:
+        c = _connect()
+        _local.conn, _local.path = c, path
+    return c
+
+
+@contextmanager
+def tx():
+    with _lock:
+        c = conn()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            yield c
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+
+def _decode(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    d = dict(row)
+    for k, v in d.items():
+        if k in JSON_COLUMNS and isinstance(v, str):
+            try:
+                d[k] = json.loads(v)
+            except json.JSONDecodeError:
+                pass
+    return d
+
+
+def _encode(v: Any) -> Any:
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False)
+    return v
+
+
+def q(sql: str, params: Iterable = ()) -> list[dict]:
+    with _lock:
+        return [_decode(r) for r in conn().execute(sql, tuple(params)).fetchall()]
+
+
+def q1(sql: str, params: Iterable = ()) -> dict | None:
+    with _lock:
+        return _decode(conn().execute(sql, tuple(params)).fetchone())
+
+
+def execute(sql: str, params: Iterable = ()) -> int:
+    with _lock:
+        cur = conn().execute(sql, tuple(_encode(p) for p in params))
+        return cur.lastrowid
+
+
+def insert(table: str, row: dict) -> int:
+    cols = ", ".join(row)
+    marks = ", ".join("?" for _ in row)
+    return execute(f"INSERT INTO {table} ({cols}) VALUES ({marks})", list(row.values()))
+
+
+def update(table: str, key: str, key_value: Any, changes: dict) -> None:
+    if not changes:
+        return
+    sets = ", ".join(f"{k} = ?" for k in changes)
+    execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", [*changes.values(), key_value])
+
+
+def init_db() -> None:
+    with _lock:
+        conn().executescript(SCHEMA)
+
+
+# ---------------------------------------------------------------- helpers
+
+def audit(action: str, details: dict | None = None, *, case_id=None, turn_id=None,
+          actor_type="system", actor_id=None, ok=True, latency_ms=None) -> None:
+    insert("audit_log", {
+        "ts": now(), "case_id": case_id, "turn_id": turn_id, "actor_type": actor_type,
+        "actor_id": actor_id, "action": action, "details": details or {}, "ok": int(ok),
+        "latency_ms": latency_ms,
+    })
+
+
+def notify(recipient: str, message: str, case_id=None) -> None:
+    insert("notifications", {"recipient": recipient, "case_id": case_id, "message": message, "created_at": now()})
+
+
+def get_case(case_id: int) -> dict | None:
+    return q1("SELECT * FROM cases WHERE id = ?", (case_id,))
+
+
+def update_case(case_id: int, **changes) -> None:
+    changes["updated_at"] = now()
+    update("cases", "id", case_id, changes)
+
+
+def add_message(case_id: int, author_type: str, content: str, author_id=None, meta=None) -> int:
+    mid = insert("messages", {"case_id": case_id, "author_type": author_type, "author_id": author_id,
+                              "content": content, "meta": meta or {}, "created_at": now()})
+    update_case(case_id)
+    return mid
+
+
+def fault_enabled(name: str) -> bool:
+    row = q1("SELECT enabled FROM faults WHERE name = ?", (name,))
+    return bool(row and row["enabled"])

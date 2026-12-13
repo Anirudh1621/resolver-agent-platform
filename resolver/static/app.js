@@ -9,7 +9,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).detail || msg; } catch (e) {}
-    alert(`Error ${res.status}: ${msg}`);
+    if (!opts.quiet) alert(`Error ${res.status}: ${msg}`);
     throw new Error(msg);
   }
   const ct = res.headers.get("content-type") || "";
@@ -129,9 +129,17 @@ async function send() {
   loadCase();
 }
 
+function closeCaseView() {
+  S.caseId = null; S.detail = null; S.lastMsgSig = S.lastTabSig = "";
+  $("caseHeader").textContent = "Select or raise a case.";
+  $("messages").innerHTML = ""; $("tabBody").innerHTML = "";
+  $("busy").classList.add("hidden"); $("errorBar").classList.add("hidden");
+}
+
 async function loadCase() {
   let d;
-  try { d = await api(`/api/cases/${S.caseId}`); } catch (e) { S.caseId = null; return; }
+  // Quiet: after switching user, the open case may not be visible to the new user (RBAC); just close it.
+  try { d = await api(`/api/cases/${S.caseId}`, { quiet: true }); } catch (e) { closeCaseView(); return; }
   S.detail = d;
   const c = d.case, cls = c.classification || {};
   $("caseHeader").innerHTML = `<h3>#${c.id} ${esc(c.title)}</h3>${chip(c.status)}${chip(cls.category)}

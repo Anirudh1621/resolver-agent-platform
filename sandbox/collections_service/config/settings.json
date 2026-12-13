@@ -1,0 +1,21 @@
+{
+  "dialer": {
+    "calling_window": {
+      "start": "08:00",
+      "end": "19:00",
+      "timezone": "Asia/Kolkata",
+      "policy_ref": "COMP-7: RBI Fair Practices Code - recovery calls only between 08:00 and 19:00. Owner: Compliance. Changes require Compliance approval."
+    },
+    "max_attempts_per_day": 3
+  },
+  "whatsapp": {
+    "template_name": "payment_reminder_v3",
+    "approved_templates": ["payment_reminder_v2", "ptp_confirmation_v1", "receipt_v1"],
+    "_change_history": [
+      {"date": "2026-12-05T06:40:00Z", "by": "ops-config-bot", "change": "template_name payment_reminder_v2 -> payment_reminder_v3 (v3 submitted to Meta for approval on 2026-12-04)"}
+    ]
+  },
+  "reports": {
+    "export_allowed_roles": ["manager", "admin"]
+  }
+}

@@ -81,6 +81,12 @@ because the reasoning matters as much as the result.
   which is cheating. The prod copy now contains only what a real service would.
 - **Fail fast on daily quota.** A per-day 429 is not transient, so retrying only wastes time. The adapter now
   raises an error that names the model and says how to switch.
+- **Automatic continuation, and summaries grounded in facts.** In a live demo run, a network drop cost the agent
+  its first round. On the retry it used up its steps between preparing a fix and testing it. Its wrap-up then
+  claimed "tests pass", and the case waited for a human nudge.
+  - Now a round that runs out of steps continues automatically, for up to 2 more rounds.
+  - The wrap-up prompt now includes the platform's own record of test results and PRs, so the model reports
+    those instead of guessing.
 - **Escalation enforced in code.** In a live Scenario 5 run, the agent used all 3 attempts, never escalated,
   and claimed the tests passed. When the last allowed attempt fails, `run_tests` now creates the escalation
   ticket and notifies engineering itself. The agent can enrich that ticket but cannot skip it.

@@ -48,13 +48,25 @@ def run_turn(case_id: int, trigger: str = "user_message") -> None:
         db.update_case(case_id, pending_retry=1)  # the running turn will pick this up
         return
     try:
-        for _ in range(3):  # process input that arrived while we were working
+        new_input_rounds = continuations = 0
+        while True:
             db.update_case(case_id, pending_retry=0)
-            _run_turn_once(case_id, trigger)
+            exhausted = _run_turn_once(case_id, trigger)
             case = db.get_case(case_id)
-            if not case["pending_retry"] or case["last_error"]:
+            if case["last_error"]:
                 break
-            trigger = "new_input"
+            if case["pending_retry"] and new_input_rounds < 2:  # input arrived while we were working
+                new_input_rounds += 1
+                trigger = "new_input"
+            elif exhausted and continuations < config.settings.max_continuations:
+                # The agent ran out of steps mid-task: let it carry on instead of waiting for a human nudge.
+                continuations += 1
+                trigger = "continue"
+                db.add_message(case_id, "event", f"Continuing automatically (round {continuations + 1}): the previous "
+                                                 f"round used up its step budget. Pick up where you left off; if you are "
+                                                 f"waiting for an answer from a person, just say so.")
+            else:
+                break
     except Exception as e:  # never leave a case stuck
         db.update_case(case_id, last_error=f"{type(e).__name__}: {e}", pending_retry=1)
         db.audit("turn.crash", {"error": str(e)}, case_id=case_id, ok=False)
@@ -74,7 +86,17 @@ def _log_llm(case_id, turn_id, model, resp=None, error=None, latency_ms=0):
                             "ok": int(error is None), "error": error})
 
 
-def _run_turn_once(case_id: int, trigger: str) -> None:
+def _work_facts(case_id: int) -> str:
+    """Ground truth from the database, given to the model when it must summarise without tools."""
+    attempts = db.q("SELECT attempt_no, test_status FROM fix_attempts WHERE case_id=? ORDER BY attempt_no", (case_id,))
+    prs = db.q("SELECT id, status FROM pull_requests WHERE case_id=?", (case_id,))
+    lines = [f"- Fix attempt #{a['attempt_no']}: tests {a['test_status']}" for a in attempts] or ["- No fix attempts."]
+    lines += [f"- PR-{p['id']}: {p['status']}" for p in prs] or ["- No pull request has been opened."]
+    return "\n".join(lines)
+
+
+def _run_turn_once(case_id: int, trigger: str) -> bool:
+    """Run one turn. Returns True if the turn used up its step budget."""
     s = config.settings
     turn_id = uuid.uuid4().hex[:10]
     db.update_case(case_id, busy=1, last_error=None)
@@ -91,6 +113,7 @@ def _run_turn_once(case_id: int, trigger: str) -> None:
     ctx = registry.ToolContext(case_id=case_id, turn_id=turn_id)
     seen: Counter = Counter()
     final = None
+    exhausted = False
     steps = 0
     for steps in range(1, s.max_agent_steps + 1):
         try:
@@ -135,15 +158,18 @@ def _run_turn_once(case_id: int, trigger: str) -> None:
         db.audit("turn.step_budget_exhausted", {"steps": steps}, case_id=case_id, turn_id=turn_id, ok=False)
         # Graceful wrap-up: one call without tools so the user gets the findings, not a dead end.
         messages.append({"role": "user", "content": (
-            "[SYSTEM EVENT] The step budget for this turn is used up; tools are no longer available. Write your reply "
-            "to the participants now: what you found so far (with the evidence), what is still unknown, and any "
-            "specific questions. Do not claim actions you did not take.")})
+            "[SYSTEM EVENT] The step budget for this round is used up; tools are no longer available. Write a short "
+            "progress update to the participants: what you found so far (with the evidence) and what is still open. "
+            "Facts recorded by the platform (authoritative; report them exactly):\n" + _work_facts(case_id) + "\n"
+            "Never say tests passed or a PR exists unless listed above. If work remains, say you are continuing "
+            "automatically; do not ask the user to approve or nudge you.")})
         try:
             resp = llm.chat(messages, None)
             _log_llm(case_id, turn_id, resp.model, resp)
             final = (resp.content or "").strip()
         except LLMError as e:
             _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+        exhausted = bool(final)  # continue automatically only if the model is still responding
         if not final:
             db.update_case(case_id, needs_human=1)
             db.notify("role:pm", f"Agent reached its step budget on case #{case_id}; a human may need to take a look.", case_id)
@@ -163,3 +189,4 @@ def _run_turn_once(case_id: int, trigger: str) -> None:
 
     db.add_message(case_id, "agent", final, author_id="agent", meta={"turn_id": turn_id, "steps": steps})
     db.audit("turn.end", {"steps": steps, "trigger": trigger}, case_id=case_id, turn_id=turn_id)
+    return exhausted

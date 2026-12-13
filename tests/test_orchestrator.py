@@ -69,15 +69,35 @@ def test_llm_outage_keeps_input_and_retries(new_case):
 def test_step_budget_warns_then_wraps_up(new_case, monkeypatch):
     cid, _ = new_case()
     monkeypatch.setattr(config.settings, "max_agent_steps", 4)
+    monkeypatch.setattr(config.settings, "max_continuations", 0)
     fake = FakeLLM([[call("list_source_files")], [call("describe_database")], [call("find_similar_cases", query="x")],
                     [call("search_knowledge", query="y")], "So far: API total differs from the ledger. Which date?"])
     llm.set_llm(fake)
     orchestrator.run_turn(cid)
     assert "only 3 steps left" in fake.requests[1][-1]["content"]          # warned before the limit
-    assert "step budget for this turn is used up" in fake.requests[4][-1]["content"]
+    wrap_up = fake.requests[4][-1]["content"]
+    assert "step budget for this round is used up" in wrap_up
+    assert "No fix attempts" in wrap_up and "No pull request has been opened" in wrap_up  # facts, not claims
     assert agent_messages(cid) == ["So far: API total differs from the ledger. Which date?"]
     assert db.get_case(cid)["needs_human"] == 0
     assert db.q1("SELECT * FROM audit_log WHERE action='turn.step_budget_exhausted'")
+
+
+def test_budget_exhaustion_continues_automatically_then_stops(new_case, monkeypatch):
+    cid, _ = new_case()
+    monkeypatch.setattr(config.settings, "max_agent_steps", 2)
+    monkeypatch.setattr(config.settings, "max_continuations", 1)
+    fake = FakeLLM([[call("list_source_files")], [call("describe_database")], "Progress: still investigating.",
+                    [call("search_knowledge", query="dashboard")], [call("find_similar_cases", query="d")],
+                    "Progress: narrowed it down."])
+    llm.set_llm(fake)
+    orchestrator.run_turn(cid)
+    assert agent_messages(cid) == ["Progress: still investigating.", "Progress: narrowed it down."]
+    events = [m["content"] for m in db.q("SELECT * FROM messages WHERE case_id=? AND author_type='event'", (cid,))]
+    assert sum("Continuing automatically" in e for e in events) == 1        # capped by max_continuations
+    triggers = [r["details"]["trigger"] for r in db.q("SELECT details FROM audit_log WHERE action='turn.start' AND case_id=?", (cid,))]
+    assert triggers == ["user_message", "continue"]
+    assert db.get_case(cid)["needs_human"] == 0 and db.get_case(cid)["busy"] == 0
 
 
 def test_step_budget_without_wrap_up_flags_for_human(new_case, monkeypatch):

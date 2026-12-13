@@ -68,6 +68,8 @@ class Settings:
     kb_dir: Path = ROOT / "knowledge_base"
 
     max_agent_steps: int = field(default_factory=lambda: int(os.environ.get("MAX_AGENT_STEPS", "24")))
+    # Extra rounds a turn may run on its own when it used up its step budget mid-task (0 disables).
+    max_continuations: int = field(default_factory=lambda: int(os.environ.get("MAX_CONTINUATIONS", "2")))
     max_fix_attempts: int = field(default_factory=lambda: int(os.environ.get("MAX_FIX_ATTEMPTS", "3")))
     autofix_enabled: bool = field(default_factory=lambda: _bool("AUTOFIX_ENABLED", True))
     test_timeout_s: int = field(default_factory=lambda: int(os.environ.get("TEST_TIMEOUT_S", "120")))

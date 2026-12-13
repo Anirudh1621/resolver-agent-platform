@@ -1,5 +1,11 @@
 # Resolver: Autonomous AI Product & Engineering Agent
 
+**Live demo:** https://resolver-021h.onrender.com
+
+- It runs on a free instance that sleeps when idle, so the first load can take about a minute.
+- Use "Acting as" (top right) to switch between requester, PM, engineer, compliance and admin.
+- Demo data resets whenever the instance restarts.
+
 Business and operations teams describe problems in plain language ("the dashboard is showing incorrect
 numbers", "we need AI to improve agent productivity"). Resolver owns each request end to end:
 

@@ -87,6 +87,12 @@ because the reasoning matters as much as the result.
   - Now a round that runs out of steps continues automatically, for up to 2 more rounds.
   - The wrap-up prompt now includes the platform's own record of test results and PRs, so the model reports
     those instead of guessing.
+- **An approved PRD is locked.** In a live run, the agent made cosmetic edits right after the PM approved the
+  PRD ("refining the version number"). Each edit sent the PRD back to draft, so the PM had to approve four
+  times.
+  - `update_prd` now refuses to change an approved PRD unless it passes `reopen=true` with a reason: a real
+    scope change requested by a stakeholder.
+  - The approval event tells the agent that the next step is creating the tickets.
 - **Escalation enforced in code.** In a live Scenario 5 run, the agent used all 3 attempts, never escalated,
   and claimed the tests passed. When the last allowed attempt fails, `run_tests` now creates the escalation
   ticket and notifies engineering itself. The agent can enrich that ticket but cannot skip it.

@@ -104,6 +104,8 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
         if prd:
             new_status = "approved" if decision == "approved" else "draft"
             snapshot_prd(case_id, prd["sections"], f"{decision} by {user['id']}: {comment}", user["id"], new_status)
+            if decision == "approved":
+                extra = " The PRD is now approved and locked: create the engineering tickets from it (do not edit it)."
     elif ap["kind"] == "pr_merge":
         pr_id = int(ap["subject_ref"].split("-")[1])
         pr = db.q1("SELECT * FROM pull_requests WHERE id=?", (pr_id,))

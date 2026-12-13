@@ -63,8 +63,14 @@ def test_prd_versioning_conflicts_and_approval(new_case, users):
     t2 = db.q1("SELECT * FROM tickets WHERE title='Agent UI'")
     assert t2["depends_on"] == [db.q1("SELECT id FROM tickets WHERE title='Summary service'")["id"]]
 
-    ok, out = run(ctx, "update_prd", sections={"edge_cases": "calls < 10s"}, change_note="edge cases")
-    assert "re-approval" in out
+    # An approved PRD is locked: cosmetic edits are refused (they used to trigger re-approval loops).
+    ok, out = run(ctx, "update_prd", sections={"edge_cases": "calls < 10s"}, change_note="tidy up")
+    assert not ok and "APPROVED and locked" in out and "create_tickets" in out
+    assert db.q1("SELECT status FROM prds WHERE case_id=?", (cid,))["status"] == "approved"
+    # A real scope change can reopen it, with a stated reason, and then needs re-approval.
+    ok, out = run(ctx, "update_prd", sections={"edge_cases": "calls < 10s"}, change_note="edge cases",
+                  reopen=True, reopen_reason="Arjun asked to exclude calls under 10 seconds")
+    assert ok and "re-approval" in out
     assert db.q1("SELECT status FROM prds WHERE case_id=?", (cid,))["status"] == "draft"
     versions = db.q("SELECT version FROM prd_versions WHERE case_id=?", (cid,))
     assert len(versions) >= 5  # every change is a version

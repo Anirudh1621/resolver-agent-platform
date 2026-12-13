@@ -46,11 +46,15 @@ def snapshot_prd(case_id: int, sections: dict, change_note: str, author: str, st
 @tool("update_prd", f"""
 Create or update sections of this case's PRD (markdown per section). Only the sections you pass change; every
 update creates a new version (full history kept). Agreed decisions are stored separately via record_decision
-and can never be changed through this tool. If the PRD was already approved, editing it returns it to draft
-and requires re-approval. Sections: {', '.join(PRD_SECTIONS)}.""",
+and can never be changed through this tool. An APPROVED PRD is locked: after approval the next step is
+create_tickets. Reopen it only for a real scope change a stakeholder asked for (reopen=true + reopen_reason);
+that returns it to draft and needs PM re-approval. Sections: {', '.join(PRD_SECTIONS)}.""",
       {"sections": {"type": "object", "description": "section_name -> markdown content"},
-       "change_note": {"type": "string"}}, ["sections", "change_note"], risk="case_write")
-def update_prd(ctx, sections, change_note):
+       "change_note": {"type": "string"},
+       "reopen": {"type": "boolean", "description": "only to change an APPROVED PRD"},
+       "reopen_reason": {"type": "string", "description": "which stakeholder request requires the change"}},
+      ["sections", "change_note"], risk="case_write")
+def update_prd(ctx, sections, change_note, reopen=False, reopen_reason=""):
     _case(ctx)
     unknown = [k for k in sections if k not in PRD_SECTIONS]
     if unknown:
@@ -61,6 +65,12 @@ def update_prd(ctx, sections, change_note):
     note = ""
     status = None
     if prd and prd["status"] == "approved":
+        if not reopen or not reopen_reason.strip():
+            raise ToolError(f"PRD v{prd['version']} is APPROVED and locked. Do not edit it for wording, formatting or "
+                            f"version labels. The next step after approval is create_tickets. Only if a stakeholder "
+                            f"asked for a real scope change, call update_prd with reopen=true and reopen_reason "
+                            f"(it then needs PM re-approval).")
+        change_note = f"{change_note} (reopened: {reopen_reason.strip()})"
         status = "draft"
         note = " The PRD was approved; it is now back in draft and needs re-approval (request_approval kind='prd')."
         db.notify("role:pm", f"Approved PRD for case #{ctx.case_id} was modified ({change_note}); re-approval needed.", ctx.case_id)

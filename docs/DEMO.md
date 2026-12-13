@@ -61,9 +61,11 @@ undo merged fixes only).
 2. As **Neha**: "Dashboard total for 2026-12-09 doesn't match the finance ledger; dashboard shows more."
 3. The agent investigates, proposes a fix, and runs the tests: **FAILED**. It reads the failure, revisits its
    hypothesis, and tries again building on the previous attempt (`base_attempt_id`).
-4. After `MAX_FIX_ATTEMPTS` (3) the guard refuses further attempts, and the agent calls `escalate_to_engineering`.
-   Show the ticket: summary, evidence, hypotheses (confirmed/refuted), every attempt with its test
-   summary, and next steps. No PR was opened. Status **escalated**.
+4. When the last allowed attempt (`MAX_FIX_ATTEMPTS`, 3) fails, the platform escalates automatically: it
+   creates an engineering ticket with every attempt attached and notifies engineering. The agent can enrich
+   the ticket with its evidence and hypotheses, and it tells the requester honestly that production is
+   unchanged. Show the ticket: summary, evidence, hypotheses, every attempt with its test summary. No PR
+   was opened. Status **escalated**.
 5. Disable the fault afterwards.
 
 ## Failure handling (live)

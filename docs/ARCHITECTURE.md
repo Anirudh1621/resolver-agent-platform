@@ -49,7 +49,7 @@ to classify now, fix, escalate, write a PRD or wait. The orchestrator only enfor
 
 | Concern | Mechanism |
 |---|---|
-| Runaway loops | step budget per turn (`MAX_AGENT_STEPS`, default 24): if exceeded, the case is flagged `needs_human` and the PM is notified |
+| Runaway loops | step budget per turn (`MAX_AGENT_STEPS`, default 24). With 3 steps left the agent is told to wrap up. At the limit, one final call without tools forces a summary reply. Only if that fails is the case flagged `needs_human` and the PM notified |
 | Repetition | identical tool call (same args) more than twice in a turn is refused with guidance |
 | Concurrency | per-case lock: one turn at a time; input arriving mid-turn triggers another turn afterwards |
 | Model failure | retries with backoff in the adapter; if they are exhausted, input is kept, the case is marked `pending_retry`, the user is told, and the follow-up worker retries |

@@ -2,6 +2,8 @@
 
 **Live demo:** https://resolver-021h.onrender.com
 
+**Demo video:** https://drive.google.com/drive/folders/10AiINs4wS8sh2EtIGeeMSQpyjnOJvzp9?usp=sharing (watch Part 1, 2, 3 in order)
+
 - It runs on a free instance that sleeps when idle, so the first load can take about a minute.
 - Use "Acting as" (top right) to switch between requester, PM, engineer, compliance and admin.
 - Demo data resets whenever the instance restarts.

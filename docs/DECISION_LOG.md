@@ -130,6 +130,68 @@ because the reasoning matters as much as the result.
 - **Loop detection:** tool arguments are compared in canonical form, so reordered JSON keys no longer evade the repeated-call check.
 - **Quiet worker:** the follow-up sweep writes an audit entry only when it did something, which stopped hundreds of empty audit rows.
 
+### D21. Outcome check before a pull request, enforced in code
+- **Problem:** in live S1 runs, the agent fixed one of two causes, its tests passed, and it opened a PR. In the next run
+  it ignored a `next_step` hint telling it to check the outcome first.
+- **Considered:**
+  - (a) a stronger prompt
+  - (b) a platform-side comparison with the ledger
+  - (c) a fix preview tool plus a hard gate
+- **Chosen:** (c).
+  - `call_service_api(attempt_id=...)` runs the attempt's code against a private snapshot of production data.
+  - `open_pull_request` refuses until that has happened for the same attempt.
+  - It also requires a `verification` statement, which goes into the PR description for the reviewer.
+- **Why not (b):** the platform would need to know each service's source of truth. That knowledge belongs to the
+  eval, not the product.
+- **Result so far:**
+  - The gate works mechanically.
+  - In the next run, the agent compared the preview with its own query over the same table, which shared the
+    undiscovered timezone bug, and opened the PR anyway.
+  - The prompt, hint and refusal now name an *independent* source of truth.
+  - In two more runs, the agent compared with the ledger once, but only on a date the second cause does not affect,
+    and again fixed only one cause.
+  - Wording changes stopped there, to avoid tuning the prompt to one scenario.
+  - Judgement stays model-dependent, and human review of the PR is the backstop.
+
+### D22. Concurrency and failure handling hardened
+- Compare-and-set claims for approvals, conflicts and follow-ups, so two clicks cannot both win.
+- An optimistic merge check.
+- Exponential retry back-off stored on the case.
+- Non-retryable model errors (bad key, unknown model) stop automatic retries and notify an admin.
+- A wall-clock turn budget.
+- Additive schema migrations.
+- Demo faults switch themselves off after 30 minutes.
+- A reply fact-check after fix work.
+
+Each has a regression test in `tests/test_hardening.py`, and `tests/test_rbac_matrix.py` checks every role against
+every protected endpoint.
+
+### D23. Browser tests, accessibility scans and CI in the repository
+- **Considered:**
+  - keep ad-hoc screenshot scripts outside the repo
+  - Playwright tests that drive a live model
+  - Playwright tests against seeded data
+- **Chosen:** Playwright against a server seeded through the tool layer (`frontend/e2e/seed.py`), with the model
+  pointed at an unreachable address.
+  - The flows do not depend on model quality or quota, so they are deterministic and can run in CI.
+  - axe-core scans every main screen in both themes and fails on serious or critical violations.
+  - It found real contrast, labelling and keyboard-access problems, which were fixed in the design tokens and
+    components.
+- **CI (GitHub Actions):** backend tests on Python 3.12 and 3.14, the web build, the browser tests, and a Docker
+  build with a smoke test.
+
+### D24. Re-evaluated and kept: persona sign-in and whole replies
+- **Persona sign-in:**
+  - Real authentication (OAuth/OIDC) would add an external dependency, plus a sign-up step that makes the demo harder
+    to try.
+  - The authorisation it would feed is already enforced and tested for every role.
+  - `auth.current_user` is the single seam to replace.
+- **Token streaming:**
+  - Turns spend most of their time in tool calls, not in writing text, and the live tool progress already shows what
+    the agent is doing.
+  - Streaming the final reply would complicate the adapter, the event stream and the fact check, which may rewrite the
+    reply before it is sent.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.

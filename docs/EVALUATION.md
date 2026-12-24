@@ -1,11 +1,12 @@
 # Evaluating whether the AI makes the right decisions
 
-Four layers, from cheapest and most deterministic to most realistic.
+Five layers, from cheapest and most deterministic to most realistic. CI runs the platform tests, the sample
+service's tests, the browser tests and the web build on every push.
 
 ## 1. Platform tests (offline, scripted LLM): `python -m pytest tests`
 
 A `FakeLLM` replays scripted tool calls, so we test everything *around* the model without cost or
-flakiness (60 tests):
+flakiness (126 tests):
 
 - every code guard: read-only SQL, path sandboxing, protected config, fixes only for bugs, edit validation,
   attempt budget, PR only after passing tests, locked decisions, conflict blocks approval, tickets need an
@@ -26,6 +27,28 @@ flakiness (60 tests):
 - retrieval and guards: reciprocal rank fusion, ranking signals, semantic recall of a paraphrase with a deterministic
   fake embedder (with caching, and fallback when the embedder fails), duplicate signals, the minimum-confidence guard on
   fixes, canonical-argument loop detection, follow-up dedupe and caps, and a quiet follow-up worker
+- hardening (`test_hardening.py`): two people deciding the same approval or conflict at once (only one wins), a merge
+  refused when production changed underneath it, retry back-off and non-retryable model errors, a wall-clock turn
+  budget, schema migrations on an old database, demo faults that expire, the reply fact-check, protected paths written
+  as `./config/../config/x` or with backslashes, and sandbox isolation (no server secrets, timeouts kill the process
+  tree, output capped)
+- the fix preview and the outcome gate: the preview of a full fix equals the ledger while production is unchanged; a
+  partial fix that passes its tests is exposed by the preview; code that crashes is reported with its traceback; a
+  pull request is refused until that same attempt's outcome was checked
+- `test_rbac_matrix.py`: every role against every protected endpoint, so a permission change shows up as a failing row
+
+## 1b. Browser tests: `cd frontend && npm run e2e`
+
+Playwright drives the built web app against a real server seeded through the tool layer (`frontend/e2e/seed.py`),
+with the model pointed at an unreachable address, so the flows never depend on model quality or quota (35 tests):
+- 13 user flows: sign-in, deep links, a requester's isolation (UI and API), an engineer merging a PR from the
+  approvals inbox, a PM settling a conflict, tickets by drag and drop and by keyboard, the command palette, theme
+  persistence, audit filtering, report download, a model outage (message kept, fault expiry shown), live updates
+  recovering after the server goes away, and the phone layout
+- 22 axe-core scans (WCAG 2.1 A/AA) of 11 screens in both themes; any serious or critical violation fails the test
+
+Run `npm run build` first. For the browser, run `npx playwright install chromium` once, or set `E2E_CHANNEL=chrome` (or
+`msedge`) to use an installed one. The tests use the repository's `.venv` when it exists (override with `PYTHON=...`).
 
 ## 2. Scenario evals with the real model: `python -m evals.run_evals`
 
@@ -51,7 +74,30 @@ Output: `evals/results/<timestamp>.md|json` with per-case pass/fail, failed chec
 time and full transcripts. Compare runs before/after a prompt or model change. A change is accepted only
 if it doesn't regress any case.
 
-### Live results so far (Gemini free tier, 2026-12-13)
+### Runs on the current code (`gemini-flash-lite-latest`, free tier, 2026-12-25)
+
+| Run | Result | What happened |
+|---|---|---|
+| S1-S5 | 3 of 5 | S2 (8/8), S3 (6/6) and S4 (3/3) passed. **S1 5/6**: fixed the BOUNCED cause, missed the IST date cause; the outcome check against the ledger failed. **S5 4/5**: the case escalated through the platform's enforced escalation, but the model never called `escalate_to_engineering` itself. The check stays strict. |
+| S1 with a fix preview and a hint | 0 of 1 (5/6) | Same partial fix. The agent opened the PR right after the tests passed and ignored the hint. Led to the hard gate (D21). |
+| S1 with the hard gate | 0 of 1 (5/6) | The agent checked the outcome (dashboard 297,850 for 7 Dec), then compared it with its own UTC-dated query over the same payments table instead of the IST-dated ledger (316,720), called it a match and opened the PR. Led to naming an independent source of truth in the prompt, hint and refusal. |
+| S1 with the independent-source wording | 0 of 1 (5/6) | This time it fixed the IST cause and compared with the finance ledger, but only for 10 Dec, a date with no BOUNCED payments. The second cause stayed hidden: 5 Dec was still off by 760. |
+| S1 asking for every differing date | 0 of 1 (5/6) | Same partial fix. It checked one date again and called its own IST query "independent". Wording changes stopped here, to avoid tuning the prompt to one scenario. |
+| E6-E11 | 6 of 6 | First live run of the unseen-style cases. |
+
+Classification was correct in every run that grades it (9 of 9: five S1 runs, S2, S3, E6 and E7).
+
+**What the S1 runs show:**
+- The enforced gate guarantees that an outcome check happens, and that the reviewer sees what was compared. It
+  cannot make a small model choose the right comparison.
+- On `gemini-flash-lite-latest`, S1 is not solved autonomously (0 of 5 today). Each PR was a partial fix that an
+  engineer would have to reject.
+- A single 2026-12-13 run on `gemini-3.5-flash` found both causes and fixed them in one attempt. The bigger model's
+  free quota (a few dozen requests a day) is too small to measure it properly.
+
+### Development runs (Gemini free tier, 2026-12-13)
+
+These were run while the guards were being built, so they describe earlier code (7 of 12 scenario runs passed).
 
 | Scenario | Model | Result | Notes |
 |---|---|---|---|
@@ -108,10 +154,11 @@ shows exactly what the model saw.
 | Failure | Containment | Correction |
 |---|---|---|
 | Wrong classification | code guards: e.g. no code fix unless `bug`; config/compliance paths are protected | human corrects via feedback -> classification history entry by that human -> lesson for future cases -> agent re-plans immediately |
-| Wrong fix | tests in an isolated workspace; PR needs engineer approval; nothing reaches prod otherwise | failing tests feed back into the next attempt; attempt budget -> escalation with full report; rejected PR comment -> agent revisits |
+| Wrong fix | tests in an isolated workspace; the fix's outcome must be checked against production data before a PR; PR needs engineer approval; nothing reaches prod otherwise | failing tests feed back into the next attempt; attempt budget -> escalation with full report; rejected PR comment -> agent revisits |
 | Wrong "resolved" | resolve guard (no open work) | requester replies "still broken" -> agent reopens and re-investigates |
 | Overwriting a requirement | impossible: agreed decisions are immutable | conflict record -> PM arbitration |
 | Hallucinated / malformed tool call | validation errors returned to the model | it retries; repeated identical calls are cut off |
 | Model unavailable | input preserved, user informed | automatic retry by the follow-up worker or the **Retry** button on the case |
 | Low-confidence bug call | `propose_fix` refuses below `MIN_FIX_CONFIDENCE` (0.6) | agent gathers more evidence or asks, then re-classifies |
+| Wrong claims about work | after fix work, a fact-check call compares the reply with recorded attempts, tests and PRs | contradicting claims are rewritten before sending; the draft is kept in the audit log |
 | Wrong reply text | flagged by any user (**Teach the agent > Mark the last reply as wrong**) | stored as a lesson; agent responds to the correction |

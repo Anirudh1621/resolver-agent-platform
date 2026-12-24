@@ -16,8 +16,15 @@ service** to undo merged fixes only).
 4. Watch Activity: `call_service_api /dashboard/summary` vs `query_database` on `finance_ledger`,
    payments by status (BOUNCED appears), `read_logs reconciliation`, `read_source_file dashboard.py`,
    `search_knowledge` (metric definitions: SUCCESS only, IST business day).
-5. Classification **bug** with evidence -> `propose_fix` (+ regression test) -> `run_tests` -> PR.
-   If the first attempt only patches one query, `test_by_channel_sums_to_total` fails, which is scenario 5 happening naturally.
+5. Classification **bug** with evidence -> `propose_fix` (+ regression test) -> `run_tests` -> outcome check ->
+   PR. If the first attempt only patches one query, `test_by_channel_sums_to_total` fails, which is scenario 5 happening
+   naturally.
+   - The outcome check is `call_service_api` with `attempt_id`: the fixed code runs against a private copy of
+     production data.
+   - The platform refuses a PR until that check has happened, and the comparison appears in the PR under
+     **Outcome check**.
+   - On the free flash-lite model the agent often fixes only the BOUNCED cause. The PR's outcome check then shows a
+     dashboard that still differs from the ledger. Rejecting the PR with that comment makes the agent revisit.
 6. Show **Fix & PRs**: root cause, the PR's diff, and each attempt's hypothesis and test results. Switch to **Dev**
    and approve the PR (from the case or the **Approvals** page). Explain that this is the only way code reaches
    "production".
@@ -71,11 +78,11 @@ service** to undo merged fixes only).
    the ticket with its evidence and hypotheses, and it tells the requester honestly that production is
    unchanged. Show the ticket: summary, evidence, hypotheses, every attempt with its test summary. No PR
    was opened. Status **escalated**.
-5. Disable the fault afterwards.
+5. Disable the fault afterwards. It also switches itself off after 30 minutes (`FAULT_TTL_MINUTES`).
 
 ## Failure handling (live)
-- Enable **llm_down**, send a message: the agent says it couldn't reach the model, and the input is saved.
-  Disable the fault and click **Retry** in the case's error bar (or wait for the worker).
+- Enable **llm_down**, send a message: the agent says it couldn't reach the model, and the input is saved. The
+  error bar says when the next automatic retry is due. Disable the fault and click **Retry** (or wait for the worker).
 - Enable **malformed_tool_args**: the first tool call of the turn fails validation, and the model retries.
 - **Admin > Demo controls > Run follow-ups now**, advancing the clock by 3 days: due follow-ups wake the agent, and
   stale approvals trigger reminders.

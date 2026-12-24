@@ -63,9 +63,11 @@ to classify now, fix, escalate, write a PRD or wait. The orchestrator only enfor
 | Concern | Mechanism |
 |---|---|
 | Runaway loops | step budget per turn (`MAX_AGENT_STEPS`, default 24). With 3 steps left the agent is told to wrap up. At the limit, one final call without tools forces a progress update, grounded in platform facts (test results, PRs) so it can't claim work it didn't do. The turn then continues automatically for up to `MAX_CONTINUATIONS` (2) more rounds. Only if the model stops responding is the case flagged `needs_human` and the PM notified |
-| Repetition | identical tool call (same args) more than twice in a turn is refused with guidance |
-| Concurrency | per-case lock: one turn at a time; input arriving mid-turn triggers another turn afterwards |
-| Model failure | retries with backoff in the adapter; if they are exhausted, input is kept, the case is marked `pending_retry`, the user is told, and the follow-up worker retries |
+| Time | wall-clock budget per turn (`MAX_TURN_SECONDS`, default 900 s) on top of the step budget |
+| Repetition | identical tool call (same arguments in canonical form, so reordered keys count as the same) more than twice in a turn is refused with guidance |
+| Concurrency | per-case lock: one turn at a time; input arriving mid-turn triggers another turn afterwards. Human decisions (approvals, conflicts) and due follow-ups are claimed with compare-and-set updates, so two people or workers acting at once cannot both win |
+| Model failure | retries with backoff in the adapter. If they are exhausted, input is kept, the case is marked `pending_retry`, the user is told, and the worker retries with exponential back-off (1, 2, 4 ... 60 min, or the provider's retry-after). Errors retrying cannot fix (bad key, unknown model) are not retried automatically; an admin is notified |
+| Claims about work | after fix work, one extra call checks the reply against what the platform recorded (attempts, test results, PRs, escalations) and corrects contradictions (`FACT_CHECK_REPLIES`) |
 | Malformed output | invalid JSON args, unknown tools and schema violations go back to the model as tool errors, so it self-corrects |
 | Empty answers | one extra call without tools to obtain the reply |
 
@@ -109,10 +111,11 @@ closing a case are human actions behind RBAC.
 |---|---|
 | DB access is a read-only connection, single SELECT/WITH, row cap, 3 s timeout | `query_database` |
 | File access cannot escape the service directory | `sandbox.safe_path` |
-| Fixes only for cases classified `bug`; config/data/logs are protected paths | `propose_fix` |
+| Fixes only for cases classified `bug` with at least `MIN_FIX_CONFIDENCE`; config/data/logs are protected paths, compared after normalising `./`, `..`, backslashes and case | `propose_fix`, `sandbox.normalize_rel` |
 | Edits must match exactly once; failed edits don't consume an attempt | `sandbox.apply_edits` |
 | Max fix attempts per case, then escalation is the only path | `propose_fix` |
-| PR only from an attempt whose tests passed; one open PR per case | `open_pull_request` |
+| PR only from an attempt whose tests passed **and** whose outcome was checked (`call_service_api` with that `attempt_id`); the stated comparison goes into the PR description; one open PR per case | `open_pull_request` |
+| A merge is refused if production changed since the attempt's base (optimistic concurrency) | `sandbox.check_mergeable` |
 | Agreed decisions cannot be overwritten; contradiction means `flag_conflict` | `record_decision` |
 | PRD approval needs required sections and no open conflicts | `request_approval` |
 | Editing an approved PRD returns it to draft (re-approval needed) | `update_prd` |
@@ -121,7 +124,21 @@ closing a case are human actions behind RBAC.
 | Human approvals are role-bound (requested role or admin) | `workflow.decide_approval` |
 
 The prompt explains the *why*; the code guarantees the *what*. A model that ignores the prompt still
-cannot cause a bad outcome. It gets an explanatory error and has to choose another path.
+cannot cause a bad outcome. It gets an explanatory error and has to choose another path. The limit of this is
+judgement: code can force the agent to check the outcome, but not to compare it with the right thing. Human review
+of the pull request is the backstop for that.
+
+### Running model-written code
+
+`sandbox.run_tests` and `sandbox.preview_api` share one launcher (`_run_isolated`). It starts a child process with:
+- an allow-listed environment (no API keys)
+- its own process group, so a timeout kills the whole tree
+- output capped at 200 KB
+- CPU, memory and file-size limits on Linux/macOS
+
+The **fix preview** runs the attempt's version of the service API against a private snapshot of the production
+database, taken with the SQLite backup API. The agent sees what the fix would change before anyone merges it.
+This isolation contains accidents, not attacks; see [LIMITATIONS.md](LIMITATIONS.md).
 
 ## 5. State model
 
@@ -129,7 +146,8 @@ Everything is persisted in SQLite ([db.py](../resolver/db.py)): `cases` (status,
 facts, open questions, participants, flags), `messages` (visible timeline), `fix_attempts`, `pull_requests`,
 `tickets`, `prds` + `prd_versions` (full snapshot per change, with the decisions at that time), `decisions`
 (proposed/agreed/superseded, with who agreed), `conflicts`, `approvals`, `followups`, `notifications`,
-`knowledge`, `feedback`, `audit_log`, `llm_calls`, `faults`.
+`knowledge`, `feedback`, `audit_log`, `llm_calls`, `faults`. Schema changes are additive migrations applied at
+startup (`db.MIGRATIONS`, checked against `PRAGMA table_info`), so an existing database upgrades in place.
 
 Case status is set by the agent (`set_status`) within guards. Typical paths:
 
@@ -142,7 +160,7 @@ Case status is set by the agent (`set_status`) within guards. Typical paths:
 
 | Human action | Effect | Then |
 |---|---|---|
-| Engineer approves PR merge | workspace files are copied into the prod sandbox ("deploy"), PR merged | agent verifies via API/DB and asks the requester to confirm |
+| Engineer approves PR merge | refused if production changed since the attempt's base; otherwise workspace files are copied into the prod sandbox ("deploy") and the PR is merged | agent verifies via API/DB and asks the requester to confirm |
 | Engineer rejects PR | PR rejected with comment | agent revisits using the review comment |
 | PM approves PRD | PRD `approved`, versioned | agent creates engineering tickets |
 | PM / Compliance resolves conflict | keep existing, accept new, or a custom statement; the old decision is superseded, never deleted | agent updates PRD and informs both stakeholders |

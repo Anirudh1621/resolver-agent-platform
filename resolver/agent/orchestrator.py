@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
 from resolver import config, db
@@ -27,6 +27,8 @@ from resolver.llm import LLMError, LLMNotConfigured, get_llm
 _locks: dict[int, threading.Lock] = {}
 _locks_guard = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="agent")
+_inflight: set[Future] = set()  # background turns not finished yet (see wait_for_background_turns)
+_inflight_guard = threading.Lock()
 # Tools whose outcome the requester most needs reported exactly (tests, PRs, escalation).
 FIX_TOOLS = {"propose_fix", "run_tests", "open_pull_request", "escalate_to_engineering"}
 MAX_BACKOFF_S = 3600
@@ -40,7 +42,28 @@ def _lock_for(case_id: int) -> threading.Lock:
 def submit_turn(case_id: int, trigger: str = "user_message"):
     """Run a turn in the background (API requests return immediately; the UI is told about changes over SSE)."""
     db.update_case(case_id, pending_retry=1, busy=1)
-    return _executor.submit(run_turn, case_id, trigger)
+    future = _executor.submit(run_turn, case_id, trigger)
+    with _inflight_guard:
+        _inflight.add(future)
+    future.add_done_callback(_forget)  # runs at once if the turn already finished
+    return future
+
+
+def _forget(future: Future) -> None:
+    with _inflight_guard:
+        _inflight.discard(future)
+
+
+def wait_for_background_turns(timeout_s: float = 30.0) -> bool:
+    """Block until every background turn has finished, including turns those turns start. True if none are left."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        with _inflight_guard:
+            pending = list(_inflight)
+        remaining = deadline - time.monotonic()
+        if not pending or remaining <= 0:
+            return not pending
+        wait(pending, timeout=remaining)
 
 
 def _post_event_once(case_id: int, text: str) -> None:

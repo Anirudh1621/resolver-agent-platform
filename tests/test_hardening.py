@@ -470,3 +470,16 @@ def test_pull_request_needs_an_outcome_check_of_that_same_attempt(new_case):
     assert not ok and f"attempt_id={second}" in out
     ok, out = run(ctx, "open_pull_request", attempt_id=first, title="t", description="d", verification="ledger matches")
     assert ok, out
+
+
+def test_background_turns_can_be_awaited(new_case):
+    # The test harness relies on this between tests: a turn left running would hold the next test's case-1 lock.
+    cid, _ = new_case()
+    def slow(_messages):
+        time.sleep(0.3)
+        return "Looking into it."
+    llm.set_llm(FakeLLM([slow]))
+    orchestrator.submit_turn(cid, "user_message")
+    assert orchestrator.wait_for_background_turns(10)
+    case = db.get_case(cid)
+    assert not case["busy"] and not case["pending_retry"]

@@ -183,7 +183,7 @@ Five layers, from cheap and deterministic to realistic ([docs/EVALUATION.md](doc
 
 | Layer | What it checks | Result |
 |---|---|---|
-| Platform tests, `python -m pytest tests` | Every guard, flow and failure path, with a scripted fake model: RBAC for every role, concurrency, retries, the event stream, hybrid retrieval, sandbox isolation and the API. | **130 passed** |
+| Platform tests, `python -m pytest tests` | Every guard, flow and failure path, with a scripted fake model: RBAC for every role, concurrency, retries, the event stream, hybrid retrieval, sandbox isolation and the API. | **131 passed** |
 | Sample service tests, `cd sandbox/collections_service && python -m pytest` | The service the agent works on. The suite passes on the shipped code; the planted defects are deliberately not covered, so the agent has to write the regression test that exposes them. | **13 passed** |
 | Browser tests, `cd frontend && npm run e2e` | Playwright against a real server with seeded cases (no model needed): 13 user flows (approvals, conflicts, tickets, palette, outage, live-update recovery, phone layout) and axe-core WCAG 2.1 AA scans of 11 screens in both themes. | **35 passed** |
 | Web app, `cd frontend && npm run build` | Strict TypeScript against the API types, plus a production bundle | **passes** |

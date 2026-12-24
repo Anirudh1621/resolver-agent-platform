@@ -6,7 +6,7 @@ service's tests, the browser tests and the web build on every push.
 ## 1. Platform tests (offline, scripted LLM): `python -m pytest tests`
 
 A `FakeLLM` replays scripted tool calls, so we test everything *around* the model without cost or
-flakiness (130 tests):
+flakiness (131 tests):
 
 - every code guard: read-only SQL, path sandboxing, protected config, fixes only for bugs, edit validation,
   attempt budget, PR only after passing tests, locked decisions, conflict blocks approval, tickets need an

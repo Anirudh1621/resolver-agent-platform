@@ -2,7 +2,7 @@
 
 ## Status of verification (2026-12-25)
 - **Verified on the development machine:**
-  - The 130 platform tests and the sample service's 13 tests pass, also from a fresh clone that follows the README.
+  - The 131 platform tests and the sample service's 13 tests pass, also from a fresh clone that follows the README.
   - The web app type-checks and builds.
   - 35 Playwright tests pass in Edge against a seeded server: 13 user flows and 22 axe-core WCAG 2.1 AA scans
     (11 screens in both themes).

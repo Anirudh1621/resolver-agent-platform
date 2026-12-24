@@ -181,7 +181,8 @@ Four layers, from cheap and deterministic to realistic ([docs/EVALUATION.md](doc
 | Web app, `cd frontend && npm run build` | Strict TypeScript against the API types, plus a production bundle | **passes** |
 | Scenario evals with the real model, `python -m evals.run_evals` | Full conversations with an LLM-simulated requester, checked on persisted state, not wording; the bug scenario re-runs the PR'd code against the finance ledger | see below |
 
-Recorded scenario runs on Gemini free tiers (all committed under [evals/results/](evals/results/)):
+Recorded scenario runs on Gemini free tiers on 2026-12-13, all committed under [evals/results/](evals/results/).
+They predate the guard changes in decisions D19-D20 of the [decision log](docs/DECISION_LOG.md). Those changes are covered by the offline tests but have not yet been re-run against the live model.
 
 | | |
 |---|---|

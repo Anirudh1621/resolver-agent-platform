@@ -179,6 +179,8 @@ def mark_duplicate(ctx, original_case_id, rationale):
                                          "at": db.now(), "by": "agent", "duplicate_of": original_case_id}]
     db.update_case(ctx.case_id, duplicate_of=original_case_id, status="duplicate",
                    classification={**history[-1], "history": history})
+    # the original case now carries the work: this one must not wake the agent again
+    db.execute("UPDATE followups SET status='cancelled' WHERE case_id=? AND status='pending'", (ctx.case_id,))
     db.add_message(original_case_id, "event",
                    f"Duplicate report linked: case #{ctx.case_id} from {case['requester_id']}: \"{case['description'][:200]}\"",
                    author_id="agent")

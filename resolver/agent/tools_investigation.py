@@ -3,6 +3,7 @@ database, logs, source code, configuration and HTTP API."""
 import re
 import sqlite3
 import time
+from pathlib import Path
 
 from resolver import db, sandbox
 from resolver.agent.registry import ToolError, tool
@@ -126,15 +127,27 @@ def search_code(ctx, pattern):
 @tool("call_service_api", """
 Call the production service HTTP API (GET only; authorised, read-only) to reproduce behaviour as users see it.
 Endpoints: /dashboard/summary?date=YYYY-MM-DD[&portfolio=PL|BNPL|CC], /dialer/can_call?loan_id=L-1001[&at=ISO-UTC],
-/reports/export?start=YYYY-MM-DD&end=YYYY-MM-DD&role=<role>, /health""",
-      {"path": {"type": "string"}, "params": {"type": "object"}}, ["path"])
-def call_service_api(ctx, path, params=None):
+/reports/export?start=YYYY-MM-DD&end=YYYY-MM-DD&role=<role>, /health
+Pass attempt_id to send the same request to a fix attempt's code instead (on a private copy of the production
+data; nothing is deployed): use it to check that your fix produces the source-of-truth result, not just green tests.""",
+      {"path": {"type": "string"}, "params": {"type": "object"},
+       "attempt_id": {"type": "integer", "description": "optional: run against this fix attempt's code"}}, ["path"])
+def call_service_api(ctx, path, params=None, attempt_id=None):
     from urllib.parse import parse_qsl, urlsplit
 
     # Accept both styles: path="/x?date=..." and path="/x" + params={...}
     parts = urlsplit(path)
     merged = dict(parse_qsl(parts.query))
     merged.update({k: str(v) for k, v in (params or {}).items()})
+    if attempt_id is not None:
+        a = db.q1("SELECT * FROM fix_attempts WHERE id=? AND case_id=?", (attempt_id, ctx.case_id))
+        if not a:
+            raise ToolError(f"fix attempt {attempt_id} not found for this case")
+        try:
+            out = sandbox.preview_api(Path(a["workspace"]), parts.path, merged)
+        except sandbox.PreviewError as e:
+            raise ToolError(str(e))
+        return {**out, "ran_against": f"fix attempt #{a['attempt_no']} (not deployed; private copy of production data)"}
     client = sandbox.service_client()
     r = client.get(parts.path, params=merged)
     try:

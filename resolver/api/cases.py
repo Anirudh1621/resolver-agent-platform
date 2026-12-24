@@ -85,10 +85,12 @@ def add_participant(case_id: int, body: TextIn, user=User):
 
 @router.post("/{case_id}/retry")
 def retry(case_id: int, user=User):
-    visible_case(case_id, user)
+    case = visible_case(case_id, user)
+    if case["busy"]:  # a turn is already running (double click, second tab): don't queue a redundant round
+        return {"ok": True, "queued": False, "detail": "the agent is already working on this case"}
     db.audit("turn.manual_retry", {}, case_id=case_id, actor_type="user", actor_id=user["id"])
     orchestrator.submit_turn(case_id, "manual_retry")
-    return {"ok": True}
+    return {"ok": True, "queued": True}
 
 
 @router.post("/{case_id}/feedback")

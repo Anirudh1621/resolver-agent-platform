@@ -3,7 +3,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from resolver import config, events
@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS cases (
     pending_retry INTEGER NOT NULL DEFAULT 0,
     needs_human INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0,      -- consecutive failed turns (drives retry back-off)
+    next_retry_at TEXT,                          -- when the worker may retry; NULL after a non-retryable error
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -139,7 +141,8 @@ CREATE TABLE IF NOT EXISTS feedback (
     verdict TEXT NOT NULL, correction TEXT, comment TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS faults (
-    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0
+    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_at TEXT                   -- faults switch themselves off after FAULT_TTL_MINUTES
 );
 CREATE TABLE IF NOT EXISTS embeddings (
     key TEXT PRIMARY KEY,             -- knowledge id or 'case:<id>'
@@ -249,6 +252,12 @@ def execute(sql: str, params: Iterable = ()) -> int:
         return cur.lastrowid
 
 
+def execute_count(sql: str, params: Iterable = ()) -> int:
+    """Run an UPDATE/DELETE and return how many rows it changed (used for compare-and-set updates)."""
+    with _lock:
+        return conn().execute(sql, tuple(_encode(p) for p in params)).rowcount
+
+
 def insert(table: str, row: dict) -> int:
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)
@@ -262,9 +271,23 @@ def update(table: str, key: str, key_value: Any, changes: dict) -> None:
     execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", [*changes.values(), key_value])
 
 
+# Columns added after the first release. CREATE TABLE IF NOT EXISTS never alters an existing table, so databases
+# created by an older version get these with ALTER TABLE on startup (additive only: no data is rewritten).
+MIGRATIONS = {
+    "cases": {"retry_count": "INTEGER NOT NULL DEFAULT 0", "next_retry_at": "TEXT"},
+    "faults": {"enabled_at": "TEXT"},
+}
+
+
 def init_db() -> None:
     with _lock:
-        conn().executescript(SCHEMA)
+        c = conn()
+        c.executescript(SCHEMA)
+        for table, columns in MIGRATIONS.items():
+            have = {row[1] for row in c.execute(f"PRAGMA table_info({table})")}
+            for column, ddl in columns.items():
+                if column not in have:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 # ---------------------------------------------------------------- helpers
@@ -302,6 +325,23 @@ def add_message(case_id: int, author_type: str, content: str, author_id=None, me
     return mid
 
 
+def fault_expires_at(row: dict) -> str | None:
+    """When an enabled fault switches itself off (None: no expiry configured or fault is off)."""
+    ttl = config.settings.fault_ttl_minutes
+    if not row.get("enabled") or not row.get("enabled_at") or ttl <= 0:
+        return None
+    start = datetime.strptime(row["enabled_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return (start + timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def fault_enabled(name: str) -> bool:
-    row = q1("SELECT enabled FROM faults WHERE name = ?", (name,))
-    return bool(row and row["enabled"])
+    """Injected faults are for demos: they expire, so one visitor's experiment cannot break a shared deployment."""
+    row = q1("SELECT * FROM faults WHERE name = ?", (name,))
+    if not row or not row["enabled"]:
+        return False
+    expires = fault_expires_at(row)
+    if expires and now() >= expires:
+        if execute_count("UPDATE faults SET enabled=0 WHERE name=? AND enabled=1", (name,)):
+            audit("fault.expired", {"name": name, "enabled_at": row["enabled_at"]})
+        return False
+    return True

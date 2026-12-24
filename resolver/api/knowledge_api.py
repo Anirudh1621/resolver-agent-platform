@@ -1,8 +1,12 @@
-"""Knowledge explorer: search, document detail and related documents."""
+"""Knowledge explorer: search, document detail and related documents.
+
+Items derived from a case (resolved-case summaries, lessons from human feedback) quote that case, so they follow
+the case's visibility rules; see deps.visible_knowledge.
+"""
 from fastapi import APIRouter, HTTPException
 
 from resolver import db, knowledge
-from resolver.api.deps import User
+from resolver.api.deps import User, visible_knowledge
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
@@ -21,16 +25,18 @@ def search_knowledge(q: str = "", kind: str = "", user=User):
     kinds = [kind] if kind else None
     if not q.strip():
         rows = db.q("SELECT * FROM knowledge ORDER BY kind, id")
-        return [_summary(r) for r in rows if not kinds or r["kind"] in kinds]
-    return knowledge.search(q, kinds, k=12)
+        return [_summary(r) for r in rows if (not kinds or r["kind"] in kinds) and visible_knowledge(user, r)]
+    # rank a wider set, then drop what this user may not see
+    return [r for r in knowledge.search(q, kinds, k=40) if visible_knowledge(user, r)][:12]
 
 
 @router.get("/{item_id}")
 def knowledge_item(item_id: str, user=User):
     row = db.q1("SELECT * FROM knowledge WHERE id=?", (item_id,))
-    if not row:
+    if not row or not visible_knowledge(user, row):
         raise HTTPException(404, "no such knowledge item")
-    supersedes = db.q("SELECT id, title FROM knowledge WHERE superseded_by=?", (item_id,))
-    related = [r for r in knowledge.search(f"{row['title']} {row['content'][:600]}", k=6, use_semantic=False)
-               if r["id"] != item_id][:4]
-    return {**row, "supersedes": supersedes, "related": related, "words": len(row["content"].split())}
+    supersedes = db.q("SELECT id, title, kind, source FROM knowledge WHERE superseded_by=?", (item_id,))
+    related = [r for r in knowledge.search(f"{row['title']} {row['content'][:600]}", k=12, use_semantic=False)
+               if r["id"] != item_id and visible_knowledge(user, r)][:4]
+    return {**row, "supersedes": [{"id": s["id"], "title": s["title"]} for s in supersedes if visible_knowledge(user, s)],
+            "related": related, "words": len(row["content"].split())}

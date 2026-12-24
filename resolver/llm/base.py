@@ -3,11 +3,21 @@ from dataclasses import dataclass, field
 
 
 class LLMError(Exception):
-    """The provider failed after retries (network, rate limit, 5xx, malformed response)."""
+    """The provider failed after retries (network, rate limit, 5xx, malformed response).
+
+    `retryable` says whether trying again later can help: an outage or a rate limit can clear, a rejected key or an
+    unknown model cannot (retrying those only repeats the error and fills the logs). `retry_after_s` is a hint for
+    when to try again (e.g. a daily quota resets hours later)."""
+
+    def __init__(self, message: str, *, retryable: bool = True, retry_after_s: float | None = None):
+        super().__init__(message)
+        self.retryable = retryable
+        self.retry_after_s = retry_after_s
 
 
 class LLMNotConfigured(LLMError):
-    pass
+    def __init__(self, message: str):
+        super().__init__(message, retryable=False)
 
 
 @dataclass

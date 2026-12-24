@@ -8,8 +8,11 @@ from datetime import datetime, timedelta, timezone
 
 from resolver import db
 
+# "Open" = not finished. Escalated cases are open: engineering still owns them. The UI uses the same grouping.
 OPEN_STATUSES = ("new", "gathering_info", "investigating", "fixing", "awaiting_review", "awaiting_approval",
-                 "in_progress", "awaiting_validation", "reopened")
+                 "in_progress", "awaiting_validation", "reopened", "escalated")
+# Waiting on a person rather than on the agent (a review, an approval, a requester's confirmation, engineering).
+WAITING_STATUSES = ("awaiting_review", "awaiting_approval", "awaiting_validation", "escalated")
 FINISHED = ("resolved", "duplicate", "closed")
 
 

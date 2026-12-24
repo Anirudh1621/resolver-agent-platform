@@ -15,6 +15,14 @@ def my_approvals(user=User):
     return [r for r in rows if user["role"] in (r["requested_role"], "admin")]
 
 
+@router.get("/approvals/history")
+def approval_history(user=User):
+    """The ten most recent decisions on approvals assigned to the user's role (admins see all)."""
+    rows = db.q("SELECT a.*, c.title AS case_title FROM approvals a JOIN cases c ON c.id=a.case_id "
+                "WHERE a.status IN ('approved', 'rejected') ORDER BY a.decided_at DESC, a.id DESC")
+    return [r for r in rows if user["role"] in (r["requested_role"], "admin")][:10]
+
+
 @router.post("/approvals/{approval_id}/decide")
 def decide(approval_id: int, body: DecisionIn, user=User):
     return workflow.decide_approval(user, approval_id, body.decision, body.comment)

@@ -16,6 +16,16 @@ from resolver.agent.tools_case import CATEGORIES
 from resolver.agent.tools_product import get_prd, snapshot_prd
 
 
+def _sentences(*parts: str) -> str:
+    """Join sentence fragments for a timeline event: skip empty ones and end each with exactly one full stop."""
+    out = []
+    for p in parts:
+        p = (p or "").strip()
+        if p:
+            out.append(p if p.rstrip(")\"'")[-1:] in (".", "!", "?") else p + ".")
+    return " ".join(out)
+
+
 def _event_and_wake(case_id: int, text: str, actor_id: str, trigger: str, wake: bool = True) -> None:
     db.add_message(case_id, "event", text, author_id=actor_id)
     if wake:
@@ -76,13 +86,34 @@ def _case_or_404(case_id: int) -> dict:
 
 def close_case(user: dict, case_id: int, comment: str) -> None:
     auth.require(user, "case.close")
-    _case_or_404(case_id)
-    db.update_case(case_id, status="closed")
+    case = _case_or_404(case_id)
+    if case["status"] == "closed":
+        raise HTTPException(409, "case is already closed")
+    db.update_case(case_id, status="closed", pending_retry=0, next_retry_at=None)
+    # A closed case must not wake the agent or sit in anyone's inbox: cancel what was still waiting on it.
+    db.execute("UPDATE followups SET status='cancelled' WHERE case_id=? AND status='pending'", (case_id,))
+    db.execute("UPDATE approvals SET status='superseded', comment='case closed', decided_at=? "
+               "WHERE case_id=? AND status='pending'", (db.now(), case_id))
+    db.execute("UPDATE pull_requests SET status='closed', review_comment='case closed', updated_at=? "
+               "WHERE case_id=? AND status='open'", (db.now(), case_id))
     db.audit("case.closed", {"comment": comment}, case_id=case_id, actor_type="user", actor_id=user["id"])
-    _event_and_wake(case_id, f"{user['name']} closed the case. {comment}", user["id"], "closed", wake=False)
+    _event_and_wake(case_id, _sentences(f"{user['name']} closed the case", comment), user["id"], "closed", wake=False)
 
 
 # ------------------------------------------------------------------ approvals
+
+def _pr_merge_preflight(ap: dict) -> tuple[dict, dict]:
+    """The PR behind a pr_merge approval, its fix attempt, and proof that merging it is still safe."""
+    pr = db.q1("SELECT * FROM pull_requests WHERE id=?", (int((ap["subject_ref"] or "PR-0").split("-")[1]),))
+    if not pr or pr["status"] != "open":
+        raise HTTPException(409, f"{ap['subject_ref']} is no longer open ({pr['status'] if pr else 'missing'})")
+    attempt = db.q1("SELECT * FROM fix_attempts WHERE id=?", (pr["attempt_id"],))
+    try:
+        sandbox.check_mergeable(Path(attempt["workspace"]), attempt["changed_files"], attempt["diff"])
+    except sandbox.MergeError as e:
+        raise HTTPException(409, str(e))
+    return pr, attempt
+
 
 def decide_approval(user: dict, approval_id: int, decision: str, comment: str = "", wake: bool = True) -> dict:
     ap = db.q1("SELECT * FROM approvals WHERE id=?", (approval_id,))
@@ -95,8 +126,14 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
     auth.require(user, f"approve:{ap['kind']}")
     if user["role"] not in (ap["requested_role"], "admin"):
         raise HTTPException(403, f"this approval is assigned to role '{ap['requested_role']}'")
-    db.update("approvals", "id", approval_id, {"status": decision, "decided_by": user["id"], "comment": comment,
-                                               "decided_at": db.now()})
+    pr = attempt = None
+    if ap["kind"] == "pr_merge" and decision == "approved":
+        pr, attempt = _pr_merge_preflight(ap)
+    # Compare-and-set: of two concurrent decisions (double click, two reviewers) exactly one wins.
+    claimed = db.execute_count("UPDATE approvals SET status=?, decided_by=?, comment=?, decided_at=? "
+                               "WHERE id=? AND status='pending'", (decision, user["id"], comment, db.now(), approval_id))
+    if not claimed:
+        raise HTTPException(409, "approval was already decided")
     case_id = ap["case_id"]
     extra = ""
     if ap["kind"] == "prd":
@@ -107,23 +144,27 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
             if decision == "approved":
                 extra = " The PRD is now approved and locked: create the engineering tickets from it (do not edit it)."
     elif ap["kind"] == "pr_merge":
-        pr_id = int(ap["subject_ref"].split("-")[1])
-        pr = db.q1("SELECT * FROM pull_requests WHERE id=?", (pr_id,))
         if decision == "approved":
-            attempt = db.q1("SELECT * FROM fix_attempts WHERE id=?", (pr["attempt_id"],))
-            sandbox.merge_to_prod(Path(attempt["workspace"]), attempt["changed_files"])
-            db.update("pull_requests", "id", pr_id, {"status": "merged", "reviewer_id": user["id"],
-                                                     "review_comment": comment, "updated_at": db.now()})
-            db.audit("deploy.merged", {"pr": pr_id, "files": attempt["changed_files"]}, case_id=case_id,
+            try:
+                sandbox.merge_to_prod(Path(attempt["workspace"]), attempt["changed_files"])
+            except (OSError, ValueError) as e:  # nothing was decided after all: put the approval back
+                db.update("approvals", "id", approval_id, {"status": "pending", "decided_by": None, "comment": None,
+                                                           "decided_at": None})
+                raise HTTPException(500, f"merge failed and the approval is still pending: {e}")
+            db.update("pull_requests", "id", pr["id"], {"status": "merged", "reviewer_id": user["id"],
+                                                        "review_comment": comment, "updated_at": db.now()})
+            db.audit("deploy.merged", {"pr": pr["id"], "files": attempt["changed_files"]}, case_id=case_id,
                      actor_type="user", actor_id=user["id"])
-            extra = " The change is merged and deployed to the sample service; verify it against the original problem."
+            extra = "The change is merged and deployed to the sample service; verify it against the original problem."
         else:
-            db.update("pull_requests", "id", pr_id, {"status": "rejected", "reviewer_id": user["id"],
-                                                     "review_comment": comment, "updated_at": db.now()})
+            pr_id = int((ap["subject_ref"] or "PR-0").split("-")[1])
+            db.execute("UPDATE pull_requests SET status='rejected', reviewer_id=?, review_comment=?, updated_at=? "
+                       "WHERE id=? AND status='open'", (user["id"], comment, db.now(), pr_id))
     db.audit("approval.decided", {"id": approval_id, "kind": ap["kind"], "decision": decision, "comment": comment},
              case_id=case_id, actor_type="user", actor_id=user["id"])
-    _event_and_wake(case_id, f"{user['name']} ({user['role']}) {decision} AP-{approval_id} ({ap['kind']}"
-                             f"{', ' + ap['subject_ref'] if ap['subject_ref'] else ''}). Comment: {comment or '-'}.{extra}",
+    ref = f", {ap['subject_ref']}" if ap["subject_ref"] else ""
+    _event_and_wake(case_id, _sentences(f"{user['name']} ({user['role']}) {decision} AP-{approval_id} ({ap['kind']}{ref})",
+                                        f"Comment: {comment}" if comment.strip() else "", extra),
                     user["id"], "approval", wake)
     return {"ok": True}
 
@@ -139,28 +180,31 @@ def resolve_conflict(user: dict, conflict_id: int, outcome: str, statement: str 
         raise HTTPException(409, "conflict already resolved")
     auth.require(user, "conflict.resolve")
     old = db.q1("SELECT * FROM decisions WHERE id=?", (c["decision_id"],))
+    if outcome not in ("keep_existing", "accept_new", "custom"):
+        raise HTTPException(400, "outcome must be keep_existing, accept_new or custom")
+    new_statement = c["proposed_statement"] if outcome == "accept_new" else statement.strip()
+    if outcome == "custom" and not new_statement:
+        raise HTTPException(400, "statement required for custom resolution")
+    # Claim the conflict first (compare-and-set) so two arbiters cannot both apply a resolution.
+    if not db.execute_count("UPDATE conflicts SET status='resolved', resolved_by=?, resolved_at=? WHERE id=? AND "
+                            "status='open'", (user["id"], db.now(), conflict_id)):
+        raise HTTPException(409, "conflict already resolved")
     if outcome == "keep_existing":
         resolution = f"kept D-{old['id']}: {old['statement']}"
-    elif outcome in ("accept_new", "custom"):
-        new_statement = c["proposed_statement"] if outcome == "accept_new" else statement.strip()
-        if not new_statement:
-            raise HTTPException(400, "statement required for custom resolution")
+    else:
         new_id = db.insert("decisions", {"case_id": c["case_id"], "topic": old["topic"], "statement": new_statement,
                                          "status": "agreed", "source_user": user["id"], "agreed_by": user["id"],
                                          "created_at": db.now(), "updated_at": db.now()})
         db.update("decisions", "id", old["id"], {"status": "superseded", "superseded_by": new_id, "updated_at": db.now()})
         resolution = f"D-{old['id']} superseded by D-{new_id}: {new_statement}"
-    else:
-        raise HTTPException(400, "outcome must be keep_existing, accept_new or custom")
-    db.update("conflicts", "id", conflict_id, {"status": "resolved", "resolution": f"{resolution}. {comment}".strip(),
-                                               "resolved_by": user["id"], "resolved_at": db.now()})
+    db.update("conflicts", "id", conflict_id, {"resolution": _sentences(resolution, comment)})
     prd = get_prd(c["case_id"])
     if prd:
         snapshot_prd(c["case_id"], prd["sections"], f"conflict CF-{conflict_id} resolved: {resolution}", user["id"],
                      "draft" if prd["status"] == "approved" and outcome != "keep_existing" else None)
     db.audit("conflict.resolved", {"id": conflict_id, "outcome": outcome, "resolution": resolution},
              case_id=c["case_id"], actor_type="user", actor_id=user["id"])
-    _event_and_wake(c["case_id"], f"{user['name']} resolved conflict CF-{conflict_id}: {resolution}. {comment}",
+    _event_and_wake(c["case_id"], _sentences(f"{user['name']} resolved conflict CF-{conflict_id}: {resolution}", comment),
                     user["id"], "conflict_resolved", wake)
     return {"ok": True, "resolution": resolution}
 
@@ -179,11 +223,9 @@ def update_ticket(user: dict, ticket_id: int, status: str, blocked_reason: str =
                                            "updated_at": db.now()})
     db.audit("ticket.updated", {"id": ticket_id, "from": t["status"], "to": status, "comment": comment},
              case_id=t["case_id"], actor_type="user", actor_id=user["id"])
-    text = f"{user['name']} moved TKT-{ticket_id} '{t['title']}' from {t['status']} to {status}."
-    if blocked_reason and status == "blocked":
-        text += f" Blocked: {blocked_reason}."
-    if comment:
-        text += f" Comment: {comment}"
+    text = _sentences(f"{user['name']} moved TKT-{ticket_id} '{t['title']}' from {t['status']} to {status}",
+                      f"Blocked: {blocked_reason}" if blocked_reason and status == "blocked" else "",
+                      f"Comment: {comment}" if comment else "")
     _event_and_wake(t["case_id"], text, user["id"], "ticket_update", wake and status in ("blocked", "done", "wont_do"))
     return {"ok": True}
 
@@ -213,13 +255,13 @@ def give_feedback(user: dict, case_id: int, target: str, verdict: str, correctio
         lesson = (f"A request like \"{case['description'][:220]}\" was classified by the agent as "
                   f"'{cls.get('category')}', but {user['name']} ({user['title']}) corrected it to '{correction}'. "
                   f"Reason: {comment or 'not given'}.")
-        text = f"{user['name']} corrected the classification: {cls.get('category')} -> {correction}. {comment}"
+        text = _sentences(f"{user['name']} corrected the classification: {cls.get('category')} -> {correction}", comment)
     else:
         lesson = (f"On a request like \"{case['description'][:200]}\", {user['name']} ({user['title']}) marked the "
                   f"agent's {target} as incorrect: {comment or correction}")
-        text = f"{user['name']} marked the agent's {target} as incorrect. {comment or correction}"
+        text = _sentences(f"{user['name']} marked the agent's {target} as incorrect", comment or correction)
     knowledge.add_item(f"LESSON-{fid}", "lesson", f"Lesson from case #{case_id} ({target})", lesson, f"feedback:{fid}")
-    _event_and_wake(case_id, text + " (Saved as a lesson for future cases.)", user["id"], "feedback", wake)
+    _event_and_wake(case_id, _sentences(text, "(Saved as a lesson for future cases.)"), user["id"], "feedback", wake)
     return {"ok": True, "feedback_id": fid}
 
 
@@ -231,8 +273,14 @@ def run_followups(advance_hours: float = 0.0, manual: bool = False) -> dict:
     now = datetime.now(timezone.utc) + timedelta(hours=advance_hours)
     now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     summary = {"followups": 0, "reminders": 0, "retries": 0}
-    for f in db.q("SELECT * FROM followups WHERE status='pending' AND due_at <= ?", (now_s,)):
-        db.update("followups", "id", f["id"], {"status": "done"})
+    for f in db.q("SELECT f.*, c.status AS case_status FROM followups f JOIN cases c ON c.id = f.case_id "
+                  "WHERE f.status='pending' AND f.due_at <= ?", (now_s,)):
+        if f["case_status"] in ("closed", "duplicate"):  # nothing left to chase on this case
+            db.update("followups", "id", f["id"], {"status": "cancelled"})
+            continue
+        # compare-and-set: a manual run and the background worker must not both fire the same follow-up
+        if not db.execute_count("UPDATE followups SET status='done' WHERE id=? AND status='pending'", (f["id"],)):
+            continue
         _event_and_wake(f["case_id"], f"[FOLLOW-UP DUE] {f['reason']}", "system", "followup")
         summary["followups"] += 1
     threshold = (now - timedelta(hours=config.settings.approval_reminder_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -245,7 +293,10 @@ def run_followups(advance_hours: float = 0.0, manual: bool = False) -> dict:
                        author_id="system")
         summary["reminders"] += 1
     if config.settings.llm_configured or _llm_overridden():
-        for c in db.q("SELECT id FROM cases WHERE pending_retry=1 AND busy=0"):
+        # Unprocessed input is retried at once; a failed turn only when its back-off has passed. A non-retryable
+        # failure (bad key, unknown model) has no next_retry_at: retrying every minute would only repeat the error.
+        for c in db.q("SELECT id FROM cases WHERE pending_retry=1 AND busy=0 AND "
+                      "(last_error IS NULL OR (next_retry_at IS NOT NULL AND next_retry_at <= ?))", (now_s,)):
             orchestrator.submit_turn(c["id"], "retry")
             summary["retries"] += 1
     if manual or any(summary.values()):
@@ -289,3 +340,5 @@ def startup() -> None:
     sandbox.ensure_prod()
     # Recovery: turns interrupted by a crash/restart are marked for retry.
     db.execute("UPDATE cases SET pending_retry=1, busy=0 WHERE busy=1")
+    # A restart may have fixed the configuration (new key or model): failed cases get one prompt retry.
+    db.execute("UPDATE cases SET next_retry_at=? WHERE pending_retry=1 AND last_error IS NOT NULL", (db.now(),))

@@ -18,7 +18,7 @@ def _attempt(ctx, attempt_id) -> dict:
 
 def _failure_summary(output: str) -> str:
     keep = [ln for ln in output.splitlines()
-            if ln.startswith(("FAILED", "ERROR", "E ")) or " passed" in ln or " failed" in ln]
+            if ln.startswith(("FAILED", "ERROR", "E ")) or " passed" in ln or " failed" in ln or "timed out" in ln]
     return "\n".join(keep[-25:]) or output[-1500:]
 
 
@@ -53,7 +53,11 @@ def propose_fix(ctx, hypothesis, root_cause, edits=None, new_files=None, base_at
     if not edits and not new_files:
         raise ToolError("provide at least one edit or new file")
     for e in (edits or []) + (new_files or []):
-        if e["path"].replace("\\", "/").lstrip("./").startswith(PROTECTED_PREFIXES):
+        try:  # compare canonical paths: 'collections_app/../config/x' must not slip past the prefix check
+            rel = sandbox.normalize_rel(e["path"])
+        except ValueError as err:
+            raise ToolError(str(err))
+        if f"{rel}/".startswith(PROTECTED_PREFIXES):
             raise ToolError(f"'{e['path']}' is protected production configuration/data. Configuration changes are "
                             f"operational changes: use create_tickets(kind='config_change') and request_approval.")
     used = db.q1("SELECT COUNT(*) AS n FROM fix_attempts WHERE case_id=?", (ctx.case_id,))["n"]
@@ -106,6 +110,11 @@ def run_tests(ctx, attempt_id):
     remaining = config.settings.max_fix_attempts - used
     result = {"status": status, "summary": _failure_summary(output)}
     if status == "passed":
+        # Green tests only show the change does what its tests say. Check the outcome the requester cares about.
+        result["next_step"] = (f"Before open_pull_request (which requires it), check the outcome: repeat the request "
+                               f"that showed the problem with call_service_api(..., attempt_id={attempt_id}) for each date "
+                               f"or segment you saw differ, and compare it with {_INDEPENDENT}. If any still differs, "
+                               f"another cause remains: keep investigating.")
         return result
     if remaining > 0:
         result["guidance"] = (f"{remaining} attempt(s) left. Re-examine your hypothesis against the failing assertion "
@@ -129,20 +138,39 @@ def run_tests(ctx, attempt_id):
     return result
 
 
+# What an outcome is checked against. A query over the same tables the code reads can share an undiscovered cause (a
+# live run "verified" a partial fix against its own UTC-dated query instead of the IST-dated finance ledger).
+_INDEPENDENT = ("the independent source of truth the requester compared against (e.g. the finance ledger), not with your "
+                "own query over the same tables, which can share a cause you have not found yet")
+
+
 @tool("open_pull_request", """
-Open a pull request for human code review from a fix attempt whose tests PASSED. This does not deploy anything:
-an engineer must review and merge. Write a description covering root cause, evidence, change and tests.""",
-      {"attempt_id": {"type": "integer"}, "title": {"type": "string"}, "description": {"type": "string"}},
-      ["attempt_id", "title", "description"], risk="external_write")
-def open_pull_request(ctx, attempt_id, title, description):
+Open a pull request for human code review from a fix attempt whose tests PASSED and whose outcome you checked with
+call_service_api(attempt_id=...). This does not deploy anything: an engineer must review and merge. Write a
+description covering root cause, evidence, change and tests; `verification` states what you compared, with the
+numbers (it is shown to the reviewer).""",
+      {"attempt_id": {"type": "integer"}, "title": {"type": "string"}, "description": {"type": "string"},
+       "verification": {"type": "string", "description": "the request you repeated on the fix attempt, its result, and "
+                                                         "the value from the independent source of truth (name it) "
+                                                         "that you compared it with"}},
+      ["attempt_id", "title", "description", "verification"], risk="external_write")
+def open_pull_request(ctx, attempt_id, title, description, verification):
     a = _attempt(ctx, attempt_id)
     if a["test_status"] != "passed":
         raise ToolError(f"tests for attempt {attempt_id} are '{a['test_status']}'. A PR can only be opened from an "
                         f"attempt whose tests passed.")
+    # Green tests show the change does what its own tests say; they do not show the reported problem is gone (a
+    # real run fixed one of two causes and passed). Code, not the prompt, makes the agent look at the outcome.
+    if not db.q1("SELECT 1 FROM audit_log WHERE case_id=? AND action='tool.call_service_api' AND ok=1 AND "
+                 "json_extract(details, '$.args.attempt_id') = ?", (ctx.case_id, attempt_id)):
+        raise ToolError(f"check the outcome first: repeat the request that showed the problem with call_service_api("
+                        f"..., attempt_id={attempt_id}) and compare it with {_INDEPENDENT}. If it still differs, "
+                        f"another cause remains: keep investigating instead of opening a pull request.")
     if db.q1("SELECT id FROM pull_requests WHERE case_id=? AND status='open'", (ctx.case_id,)):
         raise ToolError("this case already has an open pull request")
     pr_id = db.insert("pull_requests", {
-        "case_id": ctx.case_id, "attempt_id": attempt_id, "title": title, "description": description,
+        "case_id": ctx.case_id, "attempt_id": attempt_id, "title": title,
+        "description": f"{description.rstrip()}\n\n## Outcome check\n{verification.strip()}",
         "diff": a["diff"], "created_at": db.now(), "updated_at": db.now(),
     })
     ap = db.insert("approvals", {"case_id": ctx.case_id, "kind": "pr_merge", "subject_ref": f"PR-{pr_id}",

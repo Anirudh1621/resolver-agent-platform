@@ -77,6 +77,10 @@ class Settings:
     embedding_model: str = ""
 
     max_agent_steps: int = field(default_factory=lambda: int(os.environ.get("MAX_AGENT_STEPS", "24")))
+    # Wall-clock budget for one round of a turn: slow or retrying model calls cannot hold a case for hours.
+    max_turn_seconds: int = field(default_factory=lambda: int(os.environ.get("MAX_TURN_SECONDS", "900")))
+    # Before a reply that follows fix work is sent, the model checks it once against the recorded test/PR facts.
+    fact_check_replies: bool = field(default_factory=lambda: _bool("FACT_CHECK_REPLIES", True))
     # Extra rounds a turn may run on its own when it used up its step budget mid-task (0 disables).
     max_continuations: int = field(default_factory=lambda: int(os.environ.get("MAX_CONTINUATIONS", "2")))
     max_fix_attempts: int = field(default_factory=lambda: int(os.environ.get("MAX_FIX_ATTEMPTS", "3")))
@@ -89,6 +93,8 @@ class Settings:
     followup_interval_s: int = field(default_factory=lambda: int(os.environ.get("FOLLOWUP_INTERVAL_S", "60")))
     background_workers: bool = field(default_factory=lambda: _bool("BACKGROUND_WORKERS", True))
     approval_reminder_hours: float = field(default_factory=lambda: float(os.environ.get("APPROVAL_REMINDER_HOURS", "24")))
+    # Injected demo faults switch themselves off after this many minutes (0 = never), so a shared demo recovers.
+    fault_ttl_minutes: float = field(default_factory=lambda: float(os.environ.get("FAULT_TTL_MINUTES", "30")))
 
     def __post_init__(self):
         preset = PROVIDER_PRESETS.get(self.llm_provider, PROVIDER_PRESETS["openai_compatible"])

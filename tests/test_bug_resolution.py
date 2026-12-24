@@ -90,7 +90,7 @@ def test_partial_fix_fails_tests_and_pr_is_refused(new_case):
     ok, out = run(ctx, "run_tests", attempt_id=attempt)
     res = json.loads(out)
     assert res["status"] == "failed" and "test_by_channel_sums_to_total" in res["summary"]
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="t", description="d")
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="t", description="d", verification="v")
     assert not ok and "can only be opened" in out
 
 
@@ -101,8 +101,16 @@ def test_full_fix_pr_merge_deploys_and_validates(new_case, users):
     attempt = json.loads(out)["attempt_id"]
     ok, out = run(ctx, "run_tests", attempt_id=attempt)
     assert json.loads(out)["status"] == "passed", out
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...")
+    # the outcome must be checked on the attempt before a PR can be opened
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...",
+                  verification="not checked")
+    assert not ok and "check the outcome first" in out
+    ok, preview = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"}, attempt_id=attempt)
+    fixed_total = json.loads(preview)["body"]["total_collected"]
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...",
+                  verification=f"dashboard 2026-12-09 on attempt {attempt} = {fixed_total}; ledger = 317400.00")
     assert ok
+    assert "## Outcome check" in db.q1("SELECT description FROM pull_requests")["description"]
     ap = db.q1("SELECT * FROM approvals WHERE case_id=? AND kind='pr_merge'", (cid,))
     # production untouched until a human merges
     ok, api = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"})
@@ -118,7 +126,7 @@ def test_full_fix_pr_merge_deploys_and_validates(new_case, users):
 def test_attempt_budget_then_automatic_escalation(new_case):
     cid, ctx = new_case()
     classify_bug(ctx)
-    db.execute("INSERT OR REPLACE INTO faults VALUES ('tests_fail', 1)")
+    db.execute("INSERT OR REPLACE INTO faults (name, enabled) VALUES ('tests_fail', 1)")
     for i in range(3):
         ok, out = run(ctx, "propose_fix", hypothesis=f"h{i}", root_cause="r", edits=FULL_FIX)
         attempt = json.loads(out)["attempt_id"]
@@ -149,7 +157,7 @@ def test_no_auto_escalation_when_an_attempt_passed(new_case):
     ok, out = run(ctx, "propose_fix", hypothesis="full", root_cause="r", edits=FULL_FIX,
                   new_files=[REGRESSION_TEST])
     assert json.loads(run(ctx, "run_tests", attempt_id=json.loads(out)["attempt_id"])[1])["status"] == "passed"
-    db.execute("INSERT OR REPLACE INTO faults VALUES ('tests_fail', 1)")
+    db.execute("INSERT OR REPLACE INTO faults (name, enabled) VALUES ('tests_fail', 1)")
     for _ in range(2):
         ok, out = run(ctx, "propose_fix", hypothesis="h", root_cause="r", edits=FULL_FIX)
         res = json.loads(run(ctx, "run_tests", attempt_id=json.loads(out)["attempt_id"])[1])

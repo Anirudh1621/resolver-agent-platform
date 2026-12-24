@@ -49,6 +49,23 @@ def _model_name() -> str:
     return "override" if _override is not None else config.settings.embedding_model
 
 
+def _post_with_retry(http: httpx.Client, url: str, headers: dict, body: dict) -> httpx.Response:
+    """One quick retry for a dropped connection or a transient 429/5xx, so a single blip does not switch semantic
+    ranking off for the whole cool-down. Anything else fails immediately."""
+    for attempt in range(2):
+        try:
+            r = http.post(url, headers=headers, json=body)
+        except httpx.TransportError:
+            if attempt:
+                raise
+        else:
+            if r.status_code not in (429, 500, 502, 503, 504) or attempt:
+                r.raise_for_status()
+                return r
+        time.sleep(1.0)
+    raise RuntimeError("unreachable")
+
+
 def _embed(texts: list[str]) -> list[list[float]]:
     if _override is not None:
         return _override(texts)
@@ -57,11 +74,11 @@ def _embed(texts: list[str]) -> list[list[float]]:
     if s.llm_api_key:
         headers["Authorization"] = f"Bearer {s.llm_api_key}"
     out: list[list[float]] = []
-    with httpx.Client(timeout=30) as http:
+    # Short timeout: retrieval runs inside requests and agent turns, so a slow provider must not stall them.
+    with httpx.Client(timeout=12) as http:
         for i in range(0, len(texts), 32):
-            r = http.post(f"{s.llm_base_url.rstrip('/')}/embeddings", headers=headers,
-                          json={"model": s.embedding_model, "input": texts[i:i + 32]})
-            r.raise_for_status()
+            r = _post_with_retry(http, f"{s.llm_base_url.rstrip('/')}/embeddings", headers,
+                                 {"model": s.embedding_model, "input": texts[i:i + 32]})
             data = sorted(r.json()["data"], key=lambda d: d.get("index", 0))
             out.extend(d["embedding"] for d in data)
     return out

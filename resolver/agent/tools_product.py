@@ -1,7 +1,7 @@
 """Product-management tools: versioned PRD, locked decisions, conflicts, approvals, tickets, follow-ups."""
 from datetime import datetime, timedelta, timezone
 
-from resolver import db
+from resolver import auth, db
 from resolver.agent.registry import ToolError, tool
 from resolver.agent.tools_case import _case, event
 
@@ -167,6 +167,11 @@ def request_approval(ctx, kind, summary, approver_role=None):
     _case(ctx)
     if db.q1("SELECT id FROM approvals WHERE case_id=? AND kind=? AND status='pending'", (ctx.case_id, kind)):
         raise ToolError(f"a '{kind}' approval is already pending for this case")
+    role = approver_role or APPROVER_FOR[kind]
+    if not auth.has_perm({"role": role}, f"approve:{kind}"):
+        # otherwise the approval would sit in an inbox where nobody is allowed to decide it
+        able = [r for r in auth.ROLE_PERMISSIONS if r != "admin" and auth.has_perm({"role": r}, f"approve:{kind}")]
+        raise ToolError(f"role '{role}' cannot approve '{kind}'. Use one of: {', '.join(able)}")
     subject = None
     if kind == "prd":
         prd = get_prd(ctx.case_id)
@@ -180,7 +185,6 @@ def request_approval(ctx, kind, summary, approver_role=None):
             raise ToolError(f"cannot request PRD approval while conflicts are open: {[f'CF-{c['id']}' for c in conflicts]}")
         db.update("prds", "case_id", ctx.case_id, {"status": "in_review"})
         subject = f"PRD v{prd['version']}"
-    role = approver_role or APPROVER_FOR[kind]
     aid = db.insert("approvals", {"case_id": ctx.case_id, "kind": kind, "subject_ref": subject,
                                   "requested_role": role, "summary": summary, "created_at": db.now()})
     db.update_case(ctx.case_id, status="awaiting_approval")

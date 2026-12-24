@@ -1,5 +1,6 @@
 """Administration: system health, model configuration, roles, audit log, and the demo / fault-injection controls."""
 import platform
+import re
 import time
 
 from fastapi import APIRouter, HTTPException
@@ -47,6 +48,19 @@ def me(user=User):
     return {**user, "permissions": sorted(auth.ROLE_PERMISSIONS.get(user["role"], []))}
 
 
+def _summary(text: str, limit: int = 260) -> str:
+    """First paragraph of a tool description (source lines are hard-wrapped), shortened at a sentence or word
+    boundary, never mid-word."""
+    first = " ".join(text.strip().split("\n\n")[0].split())
+    if len(first) <= limit:
+        return first
+    cut = first[:limit]
+    ends = [m.end() for m in re.finditer(r"[.!?][\"')\]]*(?=\s)", cut)]
+    if ends and ends[-1] > limit // 2:
+        return cut[:ends[-1]]
+    return cut.rsplit(" ", 1)[0].rstrip(",;:(") + "\u2026"
+
+
 @router.get("/roles")
 def roles(user=User):
     """Role -> permissions matrix, plus the agent's own tool permissions by risk level."""
@@ -56,7 +70,7 @@ def roles(user=User):
                    "permissions": sorted(ps - {"*"})} for r, ps in auth.ROLE_PERMISSIONS.items()],
         "permissions": perms,
         "agent_tools": [{"name": t.name, "risk": t.risk, "enabled": registry.allowed(t),
-                         "description": t.description.split("\n")[0][:200]} for t in registry.TOOLS.values()],
+                         "description": _summary(t.description)} for t in registry.TOOLS.values()],
     }
 
 
@@ -72,12 +86,16 @@ def system(user=User):
         "uptime_s": int(time.time() - STARTED), "python": platform.python_version(),
         "db_bytes": s.db_path.stat().st_size if s.db_path.exists() else 0,
         "tables": {t: db.q1(f"SELECT COUNT(*) AS n FROM {t}")["n"] for t in tables},
-        "worker_running": workflow.worker_running(), "followup_interval_s": s.followup_interval_s,
+        "worker_running": workflow.worker_running(), "worker_enabled": s.background_workers,
+        "followup_interval_s": s.followup_interval_s,
         "live_clients": events.bus.subscriber_count,
         "agent": {"max_agent_steps": s.max_agent_steps, "max_continuations": s.max_continuations,
                   "max_fix_attempts": s.max_fix_attempts, "autofix_enabled": s.autofix_enabled,
                   "history_messages": s.history_messages, "tool_result_max_chars": s.tool_result_max_chars,
-                  "tools": len(registry.TOOLS)},
+                  "tools": len(registry.TOOLS),
+                  "turn_time_budget": f"{round(s.max_turn_seconds / 60)} min" if s.max_turn_seconds > 0 else "Off",
+                  "fact_check_replies": s.fact_check_replies,
+                  "fault_auto_off": f"{s.fault_ttl_minutes:g} min" if s.fault_ttl_minutes > 0 else "Never"},
         "llm": {"provider": s.llm_provider, "model": s.llm_model, "base_url": s.llm_base_url,
                 "configured": s.llm_configured, "min_interval_s": s.llm_min_interval_s, "timeout_s": s.llm_timeout_s,
                 "max_retries": s.llm_max_retries, "temperature": s.llm_temperature,
@@ -104,10 +122,22 @@ def list_models(user=User):
 
 @router.post("/admin/model")
 def set_model(body: ModelIn, user=User):
-    """Switch the model at runtime (until restart). The API key and provider stay in the environment."""
+    """Switch the model at runtime (until restart). The API key and provider stay in the environment.
+
+    The name is checked against the provider's model list when the provider publishes one, so a typo cannot
+    silently break every agent turn."""
     auth.require(user, "settings.manage")
     s = config.settings
-    old, s.llm_model = s.llm_model, body.model.strip()
+    model = body.model.strip()
+    if s.llm_configured:
+        from resolver.llm.openai_compat import OpenAICompatClient
+        try:
+            available = OpenAICompatClient.shared(s).list_models()
+        except Exception:  # noqa: BLE001 - provider without a model list: accept the name as given
+            available = []
+        if available and model not in available and f"models/{model}" not in available:
+            raise HTTPException(400, f"the provider does not offer a model named '{model}'")
+    old, s.llm_model = s.llm_model, model
     db.audit("settings.model_changed", {"from": old, "to": s.llm_model}, actor_type="user", actor_id=user["id"])
     return {"ok": True, "model": s.llm_model}
 
@@ -128,6 +158,12 @@ def audit(limit: int = 200, before_id: int | None = None, action: str = "", case
         params.append(case_id)
     if failed_only:
         clauses.append("ok = 0")
+    if not action.startswith("followups"):
+        # Databases from older versions hold one 'followups.run' row per idle minute; the worker now only writes
+        # a row when it did something. Hide the idle ones unless someone asks for follow-up entries explicitly.
+        clauses.append("NOT (action = 'followups.run' AND COALESCE(json_extract(details, '$.manual'), 0) = 0 AND "
+                       "COALESCE(json_extract(details, '$.followups'), 0) + COALESCE(json_extract(details, '$.reminders'), 0) "
+                       "+ COALESCE(json_extract(details, '$.retries'), 0) = 0)")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return db.q(f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ?", (*params, max(1, min(limit, 500))))
 
@@ -136,8 +172,13 @@ def audit(limit: int = 200, before_id: int | None = None, action: str = "", case
 
 @router.get("/admin/faults")
 def get_faults(user=User):
-    rows = {r["name"]: bool(r["enabled"]) for r in db.q("SELECT * FROM faults")}
-    return [{"name": n, "description": d, "enabled": rows.get(n, False)} for n, d in FAULTS.items()]
+    out = []
+    for name, description in FAULTS.items():
+        enabled = db.fault_enabled(name)  # also switches off a fault whose time is up
+        row = db.q1("SELECT * FROM faults WHERE name=?", (name,)) or {}
+        out.append({"name": name, "description": description, "enabled": enabled,
+                    "expires_at": db.fault_expires_at(row) if enabled else None})
+    return out
 
 
 @router.post("/admin/faults")
@@ -145,8 +186,10 @@ def set_fault(body: FaultIn, user=User):
     auth.require(user, "faults.manage")
     if body.name not in FAULTS:
         raise HTTPException(400, "unknown fault")
-    db.execute("INSERT OR REPLACE INTO faults (name, enabled) VALUES (?, ?)", (body.name, int(body.enabled)))
-    db.audit("fault.toggled", {"name": body.name, "enabled": body.enabled}, actor_type="user", actor_id=user["id"])
+    db.execute("INSERT OR REPLACE INTO faults (name, enabled, enabled_at) VALUES (?, ?, ?)",
+               (body.name, int(body.enabled), db.now() if body.enabled else None))
+    db.audit("fault.toggled", {"name": body.name, "enabled": body.enabled,
+                               "ttl_minutes": config.settings.fault_ttl_minutes}, actor_type="user", actor_id=user["id"])
     return {"ok": True}
 
 

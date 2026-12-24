@@ -8,7 +8,7 @@ because the reasoning matters as much as the result.
 ### D1. Agent architecture: one tool-using agent + code guardrails
 - **Considered:** (a) fixed state machine with LLM calls at each step (classify -> ask -> ...); (b) multi-agent system (triage agent, investigator, PM agent, reviewer); (c) one agent that chooses its own tool calls, with guardrails in code.
 - **Chosen:** (c).
-- **Why:** The brief asks for dynamic decisions rather than hard-coded workflows, and the real cases don't follow one path: the 7 PM case starts as "bug" and becomes compliance, and a dashboard report can turn out to be a duplicate. A state machine would encode a questionnaire. Multi-agent adds hand-off failures, duplicated context and cost, and is harder to explain and debug in a 7-day build. Safety comes from **code-level guards on the tools**, which hold whatever the model decides.
+- **Why:** The agent must make dynamic decisions rather than follow a hard-coded workflow, and the real cases don't follow one path: the 7 PM case starts as "bug" and becomes compliance, and a dashboard report can turn out to be a duplicate. A state machine would encode a questionnaire. Multi-agent adds hand-off failures, duplicated context and cost, and is harder to explain and debug. Safety comes from **code-level guards on the tools**, which hold whatever the model decides.
 - **Trade-off:** behaviour depends more on model quality; mitigated by guards, step budgets and the eval suite.
 
 ### D2. Context: structured case file, not transcript replay
@@ -43,7 +43,7 @@ because the reasoning matters as much as the result.
 ### D8. Conflicting stakeholder input: locked decisions + PM arbitration
 - **Considered:** last-writer-wins PRD; agent decides; humans arbitrate.
 - **Chosen:** decisions are first-class records. `agreed` requires a named stakeholder and is immutable. A contradiction creates a `conflict`, the agreed decision stays in force, PRD approval is blocked, and the PM (or Compliance on compliance topics) chooses keep / accept / custom. The old decision is marked superseded, never deleted, and every PRD change is versioned with a decision snapshot.
-- **Why:** the brief says "without silently overwriting previously agreed requirements". The agent is not the right authority to pick between two stakeholders.
+- **Why:** requirements must evolve without silently overwriting what was previously agreed. The agent is not the right authority to pick between two stakeholders.
 
 ### D9. Execution model: background turns, per-case lock
 - API calls return immediately; turns run in a small thread pool; the UI polls. Per-case lock serialises turns; input that arrives mid-turn is processed right after. Crash recovery: cases marked `busy` at startup are flagged for retry.
@@ -58,7 +58,7 @@ because the reasoning matters as much as the result.
 - **Why:** state-based checks are objective and cheap; judge scores are noisy, so they are kept separate.
 
 ### D12. Fault injection as a first-class feature
-- The evaluators will "deliberately introduce failures". Admin toggles simulate LLM outage, malformed tool arguments, failing tests, DB timeouts and knowledge-store outage, so recovery paths can be shown on demand and are covered by tests.
+- Real systems fail, and recovery paths must be testable on demand. Admin toggles simulate LLM outage, malformed tool arguments, failing tests, DB timeouts and knowledge-store outage, so recovery paths can be shown on demand and are covered by tests.
 
 ### D13. Authentication simplified, authorisation real
 - Users are selected in the UI (header `X-User-Id`). All permission checks are real, audited and tested. SSO/JWT would replace `current_user` only.
@@ -96,13 +96,13 @@ because the reasoning matters as much as the result.
 - **Escalation enforced in code.** In a live Scenario 5 run, the agent used all 3 attempts, never escalated,
   and claimed the tests passed. When the last allowed attempt fails, `run_tests` now creates the escalation
   ticket and notifies engineering itself. The agent can enrich that ticket but cannot skip it.
-  Principle: anything the assignment calls mandatory is enforced in code, not left to the prompt.
+  Principle: anything that must always happen is enforced in code, not left to the prompt.
 - **Requester questions go in the reply.** `notify_stakeholder` refuses to notify the person who wrote the
   latest message. In Scenario 2, the agent had hidden its questions in a notification.
 - **Default model `gemini-flash-lite-latest`.** It is about 30x faster than `gemini-flash-latest` on the free tier
   and has its own quota. `gemini-3.5-flash` is better on hard bugs but is capped at about 20 requests/day.
 
-### Not built (deliberately, given 7 days)
+### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Streaming responses, websockets: polling is enough for the demo.
 - Embeddings/vector DB, Postgres, multi-instance deployment: see limitations.

@@ -2,8 +2,6 @@
 
 **Live demo:** https://resolver-021h.onrender.com
 
-**Demo video:** https://drive.google.com/drive/folders/10AiINs4wS8sh2EtIGeeMSQpyjnOJvzp9?usp=sharing (watch Part 1, 2, 3 in order)
-
 - It runs on a free instance that sleeps when idle, so the first load can take about a minute.
 - Use "Acting as" (top right) to switch between requester, PM, engineer, compliance and admin.
 - Demo data resets whenever the instance restarts.
@@ -69,7 +67,7 @@ python -m evals.run_evals --judge          # add an LLM-as-judge score for conve
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, agent loop, context management, guardrails, state, HITL, observability, failure handling, how to change a workflow
 - [docs/DECISION_LOG.md](docs/DECISION_LOG.md): approaches considered, rejected and implemented, with reasons
 - [docs/EVALUATION.md](docs/EVALUATION.md): how we judge whether the AI makes the right decisions, and what happens when it doesn't
-- [docs/DEMO.md](docs/DEMO.md): step-by-step walkthrough of the 5 mandatory scenarios (also the video script)
+- [docs/DEMO.md](docs/DEMO.md): step-by-step walkthrough of the 5 core scenarios
 - [docs/LIMITATIONS.md](docs/LIMITATIONS.md): what is not implemented, known problems, and why
 - [sandbox/README.md](sandbox/README.md): the sample service and what is planted in it
 

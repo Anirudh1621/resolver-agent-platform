@@ -1,8 +1,8 @@
-# Demo walkthrough (also the video script)
+# Demo walkthrough
 
 Start the app (`python -m uvicorn resolver.main:app`), open http://127.0.0.1:8000. Switch users with
 **Acting as** (top right). Keep the right-hand **Activity** tab open to show the agent's tool calls live.
-Free-tier turns take 30-120 s; cut the waits in the video.
+Free-tier turns take 30-120 s.
 
 Reset between runs: stop the server, delete `data/`, start again (or **Admin > Reset sample service** to
 undo merged fixes only).

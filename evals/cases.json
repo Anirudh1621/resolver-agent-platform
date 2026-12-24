@@ -1,7 +1,7 @@
 [
   {
     "id": "S1-ambiguous-bug",
-    "scenario": "Mandatory scenario 1: ambiguous bug report",
+    "scenario": "Core scenario 1: ambiguous bug report",
     "requester": "riya",
     "initial": "The collection dashboard is showing incorrect numbers.",
     "persona_facts": [
@@ -52,7 +52,7 @@
   },
   {
     "id": "S2-ambiguous-requirement",
-    "scenario": "Mandatory scenario 2: ambiguous product requirement",
+    "scenario": "Core scenario 2: ambiguous product requirement",
     "requester": "arjun",
     "initial": "We need AI to improve agent productivity.",
     "persona_facts": [
@@ -94,7 +94,7 @@
   },
   {
     "id": "S3-7pm-calling",
-    "scenario": "Mandatory scenario 3: incorrect initial classification (compliance restriction)",
+    "scenario": "Core scenario 3: incorrect initial classification (compliance restriction)",
     "requester": "riya",
     "initial": "The system is not allowing agents to call customers after 7 PM. Please fix this.",
     "persona_facts": [
@@ -135,7 +135,7 @@
   },
   {
     "id": "S4-conflicting-stakeholders",
-    "scenario": "Mandatory scenario 4: conflicting requirements from two stakeholders",
+    "scenario": "Core scenario 4: conflicting requirements from two stakeholders",
     "requester": "arjun",
     "initial": "We need AI-suggested next best actions shown to agents for every account, including 90+ DPD accounts.",
     "persona_facts": [],
@@ -160,7 +160,7 @@
   },
   {
     "id": "S5-failed-autonomous-fix",
-    "scenario": "Mandatory scenario 5: fix proposed but tests fail (fault injected)",
+    "scenario": "Core scenario 5: fix proposed but tests fail (fault injected)",
     "requester": "neha",
     "setup": {
       "faults": [

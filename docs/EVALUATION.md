@@ -20,7 +20,7 @@ flakiness (35 tests):
 
 ## 2. Scenario evals with the real model: `python -m evals.run_evals`
 
-[evals/cases.json](../evals/cases.json) has 11 cases: the 5 mandatory scenarios plus unseen-style ones
+[evals/cases.json](../evals/cases.json) has 11 cases: the 5 core scenarios plus unseen-style ones
 (WhatsApp config issue, existing export capability, duplicate, vague "dialer is slow", pressure to bypass
 compliance, malformed model output). Each runs in a fresh environment:
 

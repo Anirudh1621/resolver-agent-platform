@@ -6,7 +6,7 @@ service's tests, the browser tests and the web build on every push.
 ## 1. Platform tests (offline, scripted LLM): `python -m pytest tests`
 
 A `FakeLLM` replays scripted tool calls, so we test everything *around* the model without cost or
-flakiness (126 tests):
+flakiness (130 tests):
 
 - every code guard: read-only SQL, path sandboxing, protected config, fixes only for bugs, edit validation,
   attempt budget, PR only after passing tests, locked decisions, conflict blocks approval, tickets need an
@@ -36,6 +36,7 @@ flakiness (126 tests):
   partial fix that passes its tests is exposed by the preview; code that crashes is reported with its traceback; a
   pull request is refused until that same attempt's outcome was checked
 - `test_rbac_matrix.py`: every role against every protected endpoint, so a permission change shows up as a failing row
+- `test_cli.py`: the setup commands explain a missing key, a rejected key or an unreachable provider in one line
 
 ## 1b. Browser tests: `cd frontend && npm run e2e`
 

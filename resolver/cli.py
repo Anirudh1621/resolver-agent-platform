@@ -12,10 +12,30 @@ from resolver import config
 
 
 def check() -> None:
+    s = config.settings
+    print(f"provider={s.llm_provider} model={s.llm_model} base_url={s.llm_base_url} key={'set' if s.llm_api_key else 'MISSING'}", flush=True)
+    _run_or_explain(_check)
+
+
+def _run_or_explain(fn) -> None:
+    """Setup problems are the common case here: explain them in one line instead of a traceback (exit code 1)."""
+    import httpx
+    from resolver.llm.base import LLMError, LLMNotConfigured
+    try:
+        fn()
+    except LLMNotConfigured as e:
+        sys.exit(f"Not configured: {e}")
+    except LLMError as e:
+        sys.exit(f"The provider rejected the request: {e}")
+    except httpx.HTTPStatusError as e:
+        sys.exit(f"The provider answered HTTP {e.response.status_code} for {e.request.url}. Check the key and LLM_BASE_URL.")
+    except httpx.HTTPError as e:
+        sys.exit(f"Could not reach the provider ({type(e).__name__}: {e}). Check the network and LLM_BASE_URL.")
+
+
+def _check() -> None:
     from resolver.llm import get_llm
 
-    s = config.settings
-    print(f"provider={s.llm_provider} model={s.llm_model} base_url={s.llm_base_url} key={'set' if s.llm_api_key else 'MISSING'}")
     client = get_llm()
     tools = [{"type": "function", "function": {"name": "get_weather", "description": "Get weather for a city",
                                                "parameters": {"type": "object", "properties": {"city": {"type": "string"}},
@@ -34,9 +54,11 @@ def check() -> None:
 
 
 def models() -> None:
-    from resolver.llm.openai_compat import OpenAICompatClient
-    for m in OpenAICompatClient.shared(config.settings).list_models():
-        print(m)
+    def _list() -> None:
+        from resolver.llm.openai_compat import OpenAICompatClient
+        for m in OpenAICompatClient.shared(config.settings).list_models():
+            print(m)
+    _run_or_explain(_list)
 
 
 def seed() -> None:

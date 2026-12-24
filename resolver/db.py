@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
-from resolver import config
+from resolver import config, events
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -141,6 +141,31 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE TABLE IF NOT EXISTS faults (
     name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS embeddings (
+    key TEXT PRIMARY KEY,             -- knowledge id or 'case:<id>'
+    model TEXT NOT NULL, content_hash TEXT NOT NULL,
+    vector TEXT NOT NULL,             -- JSON array of floats
+    created_at TEXT NOT NULL
+);
+
+-- Nearly every read is "everything for one case" or "pending work": index those paths.
+CREATE INDEX IF NOT EXISTS idx_messages_case ON messages(case_id, id);
+CREATE INDEX IF NOT EXISTS idx_audit_case ON audit_log(case_id, id);
+CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);
+CREATE INDEX IF NOT EXISTS idx_audit_turn ON audit_log(turn_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_case ON llm_calls(case_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_turn ON llm_calls(turn_id);
+CREATE INDEX IF NOT EXISTS idx_fix_attempts_case ON fix_attempts(case_id);
+CREATE INDEX IF NOT EXISTS idx_pull_requests_case ON pull_requests(case_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_case ON tickets(case_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_case ON approvals(case_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status);
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient, id);
+CREATE INDEX IF NOT EXISTS idx_followups_due ON followups(status, due_at);
+CREATE INDEX IF NOT EXISTS idx_decisions_case ON decisions(case_id);
+CREATE INDEX IF NOT EXISTS idx_conflicts_case ON conflicts(case_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_case ON feedback(case_id);
+CREATE INDEX IF NOT EXISTS idx_prd_versions_case ON prd_versions(case_id, version);
 """
 
 JSON_COLUMNS = {
@@ -251,10 +276,12 @@ def audit(action: str, details: dict | None = None, *, case_id=None, turn_id=Non
         "actor_id": actor_id, "action": action, "details": details or {}, "ok": int(ok),
         "latency_ms": latency_ms,
     })
+    events.publish("activity", case_id)
 
 
 def notify(recipient: str, message: str, case_id=None) -> None:
     insert("notifications", {"recipient": recipient, "case_id": case_id, "message": message, "created_at": now()})
+    events.publish("notification", case_id, recipient)
 
 
 def get_case(case_id: int) -> dict | None:
@@ -264,12 +291,14 @@ def get_case(case_id: int) -> dict | None:
 def update_case(case_id: int, **changes) -> None:
     changes["updated_at"] = now()
     update("cases", "id", case_id, changes)
+    events.publish("case", case_id)
 
 
 def add_message(case_id: int, author_type: str, content: str, author_id=None, meta=None) -> int:
     mid = insert("messages", {"case_id": case_id, "author_type": author_type, "author_id": author_id,
                               "content": content, "meta": meta or {}, "created_at": now()})
     update_case(case_id)
+    events.publish("message", case_id)
     return mid
 
 

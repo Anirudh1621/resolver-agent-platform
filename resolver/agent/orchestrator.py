@@ -8,6 +8,7 @@ nothing about the path is hard-coded. The orchestrator only enforces budgets, sa
   - LLM failures -> input is kept, case marked for automatic retry, user informed
   - every LLM call and tool call is logged (tokens, latency, cost, result) for observability and audit
 """
+import json
 import re
 import threading
 import uuid
@@ -87,6 +88,13 @@ def _log_llm(case_id, turn_id, model, resp=None, error=None, latency_ms=0):
                             "ok": int(error is None), "error": error})
 
 
+def _canonical(call) -> str:
+    """Arguments in a canonical form, so reordered keys or different whitespace count as the same call."""
+    if call.arguments is None:
+        return call.raw_arguments or ""
+    return json.dumps(call.arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 _CALL_AS_TEXT = re.compile(r"\W*(\w+)\s*\(.*\)\W*", re.S)
 
 
@@ -149,7 +157,7 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             final = (resp.content or "").strip()
             break
         for call in resp.tool_calls:
-            key = (call.name, call.raw_arguments)
+            key = (call.name, _canonical(call))
             seen[key] += 1
             if seen[key] > 2:
                 ok, result = False, ("ERROR: you already made this exact call twice in this turn. Use the earlier "

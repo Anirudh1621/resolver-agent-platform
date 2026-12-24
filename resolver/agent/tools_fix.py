@@ -45,6 +45,11 @@ def propose_fix(ctx, hypothesis, root_cause, edits=None, new_files=None, base_at
     if category != "bug":
         raise ToolError(f"autonomous fixes are only allowed for cases classified as 'bug' (current: {category}). "
                         f"If the evidence shows a code defect, reclassify first with set_classification.")
+    confidence = float((case["classification"] or {}).get("confidence") or 0)
+    if confidence < config.settings.min_fix_confidence:
+        raise ToolError(f"the 'bug' classification has confidence {confidence:.0%}, below the "
+                        f"{config.settings.min_fix_confidence:.0%} required before changing code. Reproduce the defect "
+                        f"(API vs database, logs, code) and call set_classification again with that evidence first.")
     if not edits and not new_files:
         raise ToolError("provide at least one edit or new file")
     for e in (edits or []) + (new_files or []):

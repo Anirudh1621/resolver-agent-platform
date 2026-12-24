@@ -1,17 +1,24 @@
 """Knowledge store: product docs, policies, past bugs, historical PRDs, resolved cases and
 lessons learned from human feedback.
 
-Retrieval is TF-IDF cosine similarity in pure Python: zero cost, no extra infrastructure,
-and good enough for a corpus of this size. Results carry authority/status/date metadata so
-the agent can resolve conflicting or outdated information explicitly (policy > human lesson >
-doc > past case; superseded items are returned but flagged).
+Retrieval is hybrid and runs in pure Python (no vector database, no extra infrastructure):
+
+  1. Lexical ranking with BM25 (length-normalised term weighting; good for exact policy ids and jargon).
+  2. Optional semantic ranking with embedding cosine similarity (catches paraphrases such as
+     "calls blocked in the evening" vs "permitted calling window"). See resolver/embeddings.py.
+  3. Reciprocal Rank Fusion (RRF) merges the rankings without having to calibrate their scores.
+  4. Governance adjustments: authoritative items get a small boost, superseded items are demoted but still
+     returned (flagged), so the agent can say which source it relied on (policy > human lesson > doc > case).
+
+`score` stays a TF-IDF cosine in [0, 1] (adjusted for authority/status): it is comparable across queries, so the
+callers' relevance thresholds keep their meaning. `relevance` is the fused score normalised to the best hit.
 """
 import math
 import re
 from collections import Counter
 from pathlib import Path
 
-from resolver import config, db
+from resolver import config, db, embeddings
 
 STOP = set("""a an the and or of to in on for is are was were be been it this that with as at by from
 not no yes we our you your they their i me my can could should would will shall do does did have has
@@ -19,6 +26,8 @@ had but if then so than too very just also into about over after before when wha
 there here all any some more most other such only own same up down out off again further once""".split())
 
 AUTHORITY = {"policy": 4, "lesson": 3, "doc": 2, "prd": 2, "past_bug": 2, "case_resolution": 1}
+RRF_K = 60
+DUPLICATE_THRESHOLD = 0.3
 
 
 def tokenize(text: str) -> list[str]:
@@ -35,32 +44,69 @@ def tokenize(text: str) -> list[str]:
     return out
 
 
+class _Corpus:
+    """Term statistics for one ranking call (the corpus is small, so this is rebuilt per query)."""
+
+    def __init__(self, docs: list[tuple[str, str]]):
+        self.ids = [d for d, _ in docs]
+        self.counts = {d: Counter(tokenize(text)) for d, text in docs}
+        self.lengths = {d: sum(c.values()) for d, c in self.counts.items()}
+        self.n = len(docs)
+        self.avg_len = (sum(self.lengths.values()) / self.n) if self.n else 0
+        self.df = Counter()
+        for c in self.counts.values():
+            self.df.update(c.keys())
+
+    def idf(self, term: str) -> float:
+        return math.log((self.n + 1) / (self.df.get(term, 0) + 1)) + 1
+
+    def cosine(self, query_counts: Counter) -> dict[str, float]:
+        def vec(counts):
+            return {t: (1 + math.log(c)) * self.idf(t) for t, c in counts.items()}
+        qv = vec(query_counts)
+        qn = math.sqrt(sum(v * v for v in qv.values())) or 1.0
+        out = {}
+        for doc_id, counts in self.counts.items():
+            dv = vec(counts)
+            dot = sum(qv[t] * dv[t] for t in qv if t in dv)
+            if dot > 0:
+                out[doc_id] = dot / (qn * (math.sqrt(sum(v * v for v in dv.values())) or 1.0))
+        return out
+
+    def bm25(self, query_terms: list[str], k1: float = 1.5, b: float = 0.75) -> dict[str, float]:
+        out = {}
+        for doc_id, counts in self.counts.items():
+            s = 0.0
+            for t in set(query_terms):
+                f = counts.get(t, 0)
+                if not f:
+                    continue
+                idf = math.log(1 + (self.n - self.df[t] + 0.5) / (self.df[t] + 0.5))
+                s += idf * f * (k1 + 1) / (f + k1 * (1 - b + b * self.lengths[doc_id] / (self.avg_len or 1)))
+            if s > 0:
+                out[doc_id] = s
+        return out
+
+
 def _tfidf_rank(query: str, docs: list[tuple[str, str]], k: int) -> list[tuple[str, float]]:
-    """docs: [(id, text)] -> top-k [(id, score)]"""
+    """docs: [(id, text)] -> top-k [(id, cosine)]"""
     if not docs:
         return []
-    tokenized = {doc_id: Counter(tokenize(text)) for doc_id, text in docs}
-    n = len(docs)
-    df = Counter()
-    for counts in tokenized.values():
-        df.update(counts.keys())
-    idf = {t: math.log((n + 1) / (c + 1)) + 1 for t, c in df.items()}
-
-    def vec(counts):
-        return {t: (1 + math.log(c)) * idf.get(t, 1.0) for t, c in counts.items()}
-
-    qv = vec(Counter(tokenize(query)))
-    qn = math.sqrt(sum(v * v for v in qv.values())) or 1.0
-    scored = []
-    for doc_id, counts in tokenized.items():
-        dv = vec(counts)
-        dot = sum(qv[t] * dv[t] for t in qv if t in dv)
-        if dot <= 0:
-            continue
-        dn = math.sqrt(sum(v * v for v in dv.values())) or 1.0
-        scored.append((doc_id, dot / (qn * dn)))
-    scored.sort(key=lambda x: -x[1])
+    scored = sorted(_Corpus(docs).cosine(Counter(tokenize(query))).items(), key=lambda x: -x[1])
     return scored[:k]
+
+
+def _ranks(scores: dict[str, float]) -> dict[str, int]:
+    return {doc_id: i + 1 for i, (doc_id, _) in enumerate(sorted(scores.items(), key=lambda x: -x[1]))}
+
+
+def rrf(*rankings: dict[str, int], k: int = RRF_K) -> dict[str, float]:
+    """Reciprocal Rank Fusion: sum of 1 / (k + rank) over every ranking a document appears in."""
+    fused: dict[str, float] = {}
+    for ranking in rankings:
+        for doc_id, rank in ranking.items():
+            fused[doc_id] = fused.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return fused
 
 
 # ------------------------------------------------------------------ loading
@@ -107,39 +153,78 @@ def add_item(item_id: str, kind: str, title: str, content: str, source: str) -> 
 
 # ------------------------------------------------------------------ search
 
-def search(query: str, kinds: list[str] | None = None, k: int = 5) -> list[dict]:
+def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic: bool = True) -> list[dict]:
     if db.fault_enabled("kb_unavailable"):
         raise RuntimeError("knowledge store unavailable (injected fault)")
     rows = db.q("SELECT * FROM knowledge")
     if kinds:
         rows = [r for r in rows if r["kind"] in kinds]
+    if not rows or not query.strip():
+        return []
     by_id = {r["id"]: r for r in rows}
-    ranked = _tfidf_rank(query, [(r["id"], f"{r['title']} {r['title']} {r['content']}") for r in rows], k * 2)
+    texts = [(r["id"], f"{r['title']} {r['title']} {r['content']}") for r in rows]
+    corpus = _Corpus(texts)
+    q_terms = tokenize(query)
+    cosine = corpus.cosine(Counter(q_terms))
+    bm25 = corpus.bm25(q_terms)
+    lexical_ranks = _ranks(bm25)
+
+    semantic: dict[str, float] = {}
+    if use_semantic and embeddings.enabled():
+        qv = embeddings.query_vector(query)
+        dv = embeddings.document_vectors(texts) if qv else None
+        if qv and dv:
+            semantic = {doc_id: embeddings.cosine(qv, vec) for doc_id, vec in dv.items()}
+            # only the closest neighbours carry signal; a long tail of weak matches would just add noise
+            semantic = dict(sorted(semantic.items(), key=lambda x: -x[1])[: max(k * 2, 8)])
+    semantic_ranks = _ranks(semantic)
+
+    fused = rrf(lexical_ranks, semantic_ranks) if semantic_ranks else rrf(lexical_ranks)
+    q_set = set(q_terms)
     results = []
-    for doc_id, score in ranked:
+    for doc_id, fscore in fused.items():
         r = by_id[doc_id]
         # small boost for authoritative, active knowledge; superseded items are demoted but still visible
-        adj = score * (1 + 0.05 * r["authority"]) * (0.6 if r["status"] != "active" else 1.0)
+        governance = (1 + 0.05 * r["authority"]) * (0.6 if r["status"] != "active" else 1.0)
         results.append({
             "id": r["id"], "kind": r["kind"], "title": r["title"], "status": r["status"],
             "superseded_by": r["superseded_by"], "authority": r["authority"], "updated": r["updated_at"],
-            "source": r["source"], "score": round(adj, 3), "content": r["content"][:1500],
+            "source": r["source"], "score": round(cosine.get(doc_id, 0.0) * governance, 3),
+            "_rank": fscore * governance,
+            "signals": {"lexical_rank": lexical_ranks.get(doc_id), "bm25": round(bm25.get(doc_id, 0.0), 3),
+                        "semantic_rank": semantic_ranks.get(doc_id),
+                        "semantic": round(semantic[doc_id], 3) if doc_id in semantic else None,
+                        "matched_terms": sorted(q_set & set(corpus.counts[doc_id]))[:12]},
+            "content": r["content"][:1500],
         })
-    results.sort(key=lambda x: -x["score"])
+    results.sort(key=lambda x: -x["_rank"])
+    top = results[0]["_rank"] if results else 1.0
+    for res in results:
+        res["relevance"] = round(res.pop("_rank") / top, 3)
     return results[:k]
 
 
 def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4) -> list[dict]:
+    """Duplicate / recurring-issue detection. Similarity is TF-IDF cosine over each case's request, summary and
+    resolution, so the threshold is stable and explainable; `likely_duplicate` marks strong matches and
+    `matched_terms` shows why. The agent still decides (mark_duplicate) and must explain its reasoning."""
     cases = db.q("SELECT id, title, description, summary, status, classification, resolution FROM cases")
     docs = [(str(c["id"]), f"{c['title']} {c['description']} {c['summary']} {c['resolution']}")
             for c in cases if c["id"] != exclude_case_id]
+    if not docs:
+        return []
     by_id = {str(c["id"]): c for c in cases}
+    corpus = _Corpus(docs)
+    q_terms = tokenize(text)
+    scored = sorted(corpus.cosine(Counter(q_terms)).items(), key=lambda x: -x[1])[:k]
     out = []
-    for cid, score in _tfidf_rank(text, docs, k):
+    for cid, score in scored:
         if score < 0.12:
             continue
         c = by_id[cid]
         out.append({"case_id": c["id"], "title": c["title"], "status": c["status"],
                     "category": (c["classification"] or {}).get("category"), "score": round(score, 3),
+                    "likely_duplicate": score >= DUPLICATE_THRESHOLD,
+                    "matched_terms": sorted(set(q_terms) & set(corpus.counts[cid]))[:10],
                     "summary": (c["summary"] or c["description"])[:300], "resolution": c["resolution"][:300]})
     return out

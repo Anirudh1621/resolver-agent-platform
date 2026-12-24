@@ -225,9 +225,9 @@ def give_feedback(user: dict, case_id: int, target: str, verdict: str, correctio
 
 # ------------------------------------------------------------------ follow-ups / ownership
 
-def run_followups(advance_hours: float = 0.0) -> dict:
+def run_followups(advance_hours: float = 0.0, manual: bool = False) -> dict:
     """Process due follow-ups, remind approvers, and retry turns that failed. `advance_hours` simulates time
-    passing (for demos/evals)."""
+    passing (for demos/evals). The periodic worker only writes an audit entry when it actually did something."""
     now = datetime.now(timezone.utc) + timedelta(hours=advance_hours)
     now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     summary = {"followups": 0, "reminders": 0, "retries": 0}
@@ -248,7 +248,8 @@ def run_followups(advance_hours: float = 0.0) -> dict:
         for c in db.q("SELECT id FROM cases WHERE pending_retry=1 AND busy=0"):
             orchestrator.submit_turn(c["id"], "retry")
             summary["retries"] += 1
-    db.audit("followups.run", {**summary, "advance_hours": advance_hours})
+    if manual or any(summary.values()):
+        db.audit("followups.run", {**summary, "advance_hours": advance_hours, "manual": manual})
     return summary
 
 
@@ -258,6 +259,10 @@ def _llm_overridden() -> bool:
 
 
 _worker_started = False
+
+
+def worker_running() -> bool:
+    return _worker_started
 
 
 def start_worker() -> None:

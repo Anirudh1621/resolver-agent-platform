@@ -20,24 +20,28 @@ PROVIDER_PRESETS = {
         "model": "gemini-flash-lite-latest",
         "key_env": "GEMINI_API_KEY",
         "min_interval_s": 6.5,  # free tier is ~10 requests/minute
+        "embedding_model": "gemini-embedding-001",
     },
     "groq": {
         "base_url": "https://api.groq.com/openai/v1",
         "model": "openai/gpt-oss-120b",
         "key_env": "GROQ_API_KEY",
         "min_interval_s": 2.5,
+        "embedding_model": "",  # Groq has no embeddings endpoint
     },
     "ollama": {
         "base_url": "http://localhost:11434/v1",
         "model": "qwen2.5:7b-instruct",
         "key_env": "",
         "min_interval_s": 0.0,
+        "embedding_model": "nomic-embed-text",
     },
     "openai_compatible": {
         "base_url": "",
         "model": "",
         "key_env": "LLM_API_KEY",
         "min_interval_s": 0.0,
+        "embedding_model": "",
     },
 }
 
@@ -66,12 +70,19 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("RESOLVER_DATA_DIR", ROOT / "data")))
     sandbox_source: Path = ROOT / "sandbox" / "collections_service"
     kb_dir: Path = ROOT / "knowledge_base"
+    # Built React UI (frontend/ -> `npm run build`). Served by FastAPI when present.
+    web_dist: Path = field(default_factory=lambda: Path(os.environ.get("RESOLVER_WEB_DIST", ROOT / "frontend" / "dist")))
+    # Hybrid retrieval: add semantic (embedding) ranking to lexical BM25. Off by default to save free-tier quota.
+    embeddings_enabled: bool = field(default_factory=lambda: _bool("EMBEDDINGS_ENABLED", False))
+    embedding_model: str = ""
 
     max_agent_steps: int = field(default_factory=lambda: int(os.environ.get("MAX_AGENT_STEPS", "24")))
     # Extra rounds a turn may run on its own when it used up its step budget mid-task (0 disables).
     max_continuations: int = field(default_factory=lambda: int(os.environ.get("MAX_CONTINUATIONS", "2")))
     max_fix_attempts: int = field(default_factory=lambda: int(os.environ.get("MAX_FIX_ATTEMPTS", "3")))
     autofix_enabled: bool = field(default_factory=lambda: _bool("AUTOFIX_ENABLED", True))
+    # A bug classification must be at least this confident before the agent may change code.
+    min_fix_confidence: float = field(default_factory=lambda: float(os.environ.get("MIN_FIX_CONFIDENCE", "0.6")))
     test_timeout_s: int = field(default_factory=lambda: int(os.environ.get("TEST_TIMEOUT_S", "120")))
     tool_result_max_chars: int = field(default_factory=lambda: int(os.environ.get("TOOL_RESULT_MAX_CHARS", "5000")))
     history_messages: int = field(default_factory=lambda: int(os.environ.get("HISTORY_MESSAGES", "30")))
@@ -86,6 +97,7 @@ class Settings:
         key_env = preset["key_env"]
         self.llm_api_key = os.environ.get("LLM_API_KEY") or (os.environ.get(key_env, "") if key_env else "")
         self.llm_min_interval_s = float(os.environ.get("LLM_MIN_INTERVAL_S", preset["min_interval_s"]))
+        self.embedding_model = os.environ.get("EMBEDDING_MODEL") or preset.get("embedding_model", "")
 
     @property
     def db_path(self) -> Path:

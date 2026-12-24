@@ -1,5 +1,5 @@
 """Tools that maintain the case's structured memory: facts, classification, status, knowledge."""
-from resolver import db, knowledge
+from resolver import config, db, knowledge
 from resolver.agent.registry import ToolContext, ToolError, tool
 
 CATEGORIES = ["bug", "new_feature", "enhancement", "config_or_operational", "duplicate", "unclear"]
@@ -92,6 +92,10 @@ def set_classification(ctx, category, confidence, rationale, evidence=None):
             note = f" A human ({last_human['by']}) had set '{last_human['category']}'; they were notified of your change."
     elif not prev:
         event(ctx, f"Classified as {category} (confidence {entry['confidence']:.0%}). {rationale}")
+    if category not in ("unclear", "duplicate") and entry["confidence"] < 0.5:
+        note += (" Confidence is low: keep gathering evidence and confirm with the requester before acting on it "
+                 "(code changes need a bug classification with confidence >= "
+                 f"{config.settings.min_fix_confidence:.0%}).")
     return f"classification set to {category}.{note}"
 
 

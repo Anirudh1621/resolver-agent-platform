@@ -107,8 +107,12 @@ def render_case_file(case_id: int) -> str:
                          f"{k['title']} :: {k['content'][:260].replace(chr(10), ' ')}")
     sim = knowledge.similar_cases(query, exclude_case_id=case_id, k=3)
     if sim:
-        lines.append("\n## Similar cases\n" + "\n".join(
-            f"- case #{s['case_id']} [{s['status']}, {s['category']}] {s['title']} (similarity {s['score']})" for s in sim))
+        lines.append("\n## Similar cases (check whether this is a duplicate or a recurrence before investigating)\n"
+                     + "\n".join(f"- case #{s['case_id']} [{s['status']}, {s['category']}] {s['title']} "
+                                 f"(similarity {s['score']}{', LIKELY DUPLICATE' if s['likely_duplicate'] else ''}; "
+                                 f"shared terms: {', '.join(s['matched_terms'][:6])})"
+                                 + (f" -> resolved as: {s['resolution'][:160]}" if s["resolution"] else "")
+                                 for s in sim))
     try:
         lessons = [l for l in knowledge.search(query, kinds=["lesson"], k=3) if l["score"] >= 0.08]
     except Exception:

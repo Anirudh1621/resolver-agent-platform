@@ -14,6 +14,8 @@ PRD_SECTIONS = [
 REQUIRED_FOR_APPROVAL = ["problem_statement", "target_users", "goals_and_success_metrics",
                          "proposed_solution", "acceptance_criteria"]
 APPROVER_FOR = {"prd": "pm", "config_change": "engineer", "compliance_review": "compliance", "resolution": "pm"}
+MAX_PENDING_FOLLOWUPS = 5
+MAX_FOLLOWUP_HOURS = 24 * 14
 
 
 def get_prd(case_id: int) -> dict | None:
@@ -262,6 +264,16 @@ def notify_stakeholder(ctx, recipient, message):
 @tool("schedule_followup", "Schedule yourself to check back on this case later (e.g. chase a pending approval or blocked ticket, or verify a fix in production).",
       {"in_hours": {"type": "number"}, "reason": {"type": "string"}}, ["in_hours", "reason"], risk="case_write")
 def schedule_followup(ctx, in_hours, reason):
-    due = (datetime.now(timezone.utc) + timedelta(hours=max(0.0, float(in_hours)))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pending = db.q("SELECT id, due_at, reason FROM followups WHERE case_id=? AND status='pending'", (ctx.case_id,))
+    same = next((f for f in pending if f["reason"].strip().lower() == reason.strip().lower()), None)
+    if same:  # every due follow-up wakes the agent (an LLM call), so never schedule the same one twice
+        return {"followup_id": same["id"], "due_at": same["due_at"], "note": "an identical follow-up is already scheduled"}
+    if len(pending) >= MAX_PENDING_FOLLOWUPS:
+        raise ToolError(f"this case already has {len(pending)} pending follow-ups (max {MAX_PENDING_FOLLOWUPS}). "
+                        f"Rely on those, or wait until one is due.")
+    hours = min(max(0.0, float(in_hours)), MAX_FOLLOWUP_HOURS)
+    due = (datetime.now(timezone.utc) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     fid = db.insert("followups", {"case_id": ctx.case_id, "due_at": due, "reason": reason, "created_at": db.now()})
+    db.audit("followup.scheduled", {"id": fid, "due_at": due, "reason": reason[:200]}, case_id=ctx.case_id,
+             turn_id=ctx.turn_id, actor_type="agent", actor_id="agent")
     return {"followup_id": fid, "due_at": due}

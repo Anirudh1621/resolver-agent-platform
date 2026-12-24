@@ -1,0 +1,81 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Check, FileText, GitPullRequest, Scale, Settings2, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge, Card } from "@/components/ui/primitives";
+import { api } from "@/lib/api";
+import { approvalLabel, humanize, relativeTime, ROLE_LABEL } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import type { Approval } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const KIND_ICON: Record<string, LucideIcon> = {
+  prd: FileText, pr_merge: GitPullRequest, config_change: Settings2, compliance_review: Scale, resolution: ShieldCheck,
+};
+const STATUS_TONE = { pending: "warning", approved: "success", rejected: "danger", superseded: "neutral" } as const;
+
+export function ApprovalCard({ approval: a, showCase, compact }: { approval: Approval; showCase?: boolean; compact?: boolean }) {
+  const { me, userName } = useSession();
+  const qc = useQueryClient();
+  const [comment, setComment] = useState("");
+  const Icon = KIND_ICON[a.kind] ?? ShieldCheck;
+  const mayDecide = a.status === "pending" && !!me && (me.role === a.requested_role || me.role === "admin");
+  const decide = useMutation({
+    mutationFn: (d: "approved" | "rejected") => api.decide(a.id, d, comment),
+    onSuccess: (_, d) => {
+      toast.success(`AP-${a.id} ${d}`, { description: d === "approved" ? "Resolver has been notified and continues the work." : "Resolver will revisit using your comment." });
+      setComment("");
+      qc.invalidateQueries({ queryKey: ["approvals"] });
+      qc.invalidateQueries({ queryKey: ["case", a.case_id] });
+      qc.invalidateQueries({ queryKey: ["overview"] });
+    },
+    onError: (e: Error) => toast.error("Decision not recorded", { description: e.message }),
+  });
+
+  return (
+    <Card className={cn("p-3.5", a.status === "pending" && mayDecide && "border-warning/40")}>
+      <div className="flex items-start gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-2 text-fg-muted">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[13px] font-semibold text-fg">AP-{a.id} · {approvalLabel(a.kind)}</span>
+            {a.subject_ref && <Badge>{a.subject_ref}</Badge>}
+            <Badge tone={STATUS_TONE[a.status] ?? "neutral"} dot>{humanize(a.status)}</Badge>
+          </div>
+          <p className="mt-1 text-[12px] text-fg-subtle">
+            For {ROLE_LABEL[a.requested_role] ?? a.requested_role} · requested {relativeTime(a.created_at)}
+            {showCase && <> · <Link to={`/cases/${a.case_id}`} className="text-fg-muted hover:text-fg">#{a.case_id} {a.case_title}</Link></>}
+          </p>
+          <p className={cn("mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-fg", compact && "line-clamp-4")}>{a.summary}</p>
+          {a.decided_by && (
+            <p className="mt-2 text-[12px] text-fg-subtle">
+              {humanize(a.status)} by {userName(a.decided_by)} {relativeTime(a.decided_at)}{a.comment ? `: “${a.comment}”` : ""}
+            </p>
+          )}
+          {mayDecide && (
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment for the record (optional)" className="flex-1"
+                aria-label={`Comment on AP-${a.id}`} />
+              <div className="flex gap-2">
+                <Button variant="success" loading={decide.isPending && decide.variables === "approved"} onClick={() => decide.mutate("approved")}>
+                  <Check /> Approve
+                </Button>
+                <Button variant="danger-ghost" loading={decide.isPending && decide.variables === "rejected"} onClick={() => decide.mutate("rejected")}>
+                  <X /> Reject
+                </Button>
+              </div>
+            </div>
+          )}
+          {a.status === "pending" && !mayDecide && (
+            <p className="mt-2 text-[12px] text-fg-subtle">Waiting for {ROLE_LABEL[a.requested_role] ?? a.requested_role}. Switch persona to decide.</p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}

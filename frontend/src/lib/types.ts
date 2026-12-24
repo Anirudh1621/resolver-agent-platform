@@ -1,0 +1,467 @@
+// Shapes returned by the Resolver API (resolver/api/*). Kept in one place so every screen agrees.
+
+export type Role = "requester" | "pm" | "engineer" | "compliance" | "admin";
+
+export interface User {
+  id: string;
+  name: string;
+  role: Role;
+  title: string;
+}
+
+export interface Me extends User {
+  permissions: string[];
+}
+
+export type Category = "bug" | "new_feature" | "enhancement" | "config_or_operational" | "duplicate" | "unclear";
+
+export interface CaseSummary {
+  id: number;
+  title: string;
+  status: string;
+  requester_id: string;
+  participants: string[];
+  category: Category | null;
+  confidence: number | null;
+  priority: string;
+  busy: number;
+  needs_human: number;
+  pending_retry: number;
+  has_error: boolean;
+  duplicate_of: number | null;
+  summary: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ClassificationEntry {
+  category: Category;
+  confidence: number;
+  rationale: string;
+  evidence?: string[];
+  at: string;
+  by: string;
+  duplicate_of?: number;
+}
+
+export interface Fact {
+  value: string;
+  source: string;
+  at: string;
+  previous?: { value: string; source: string; at: string }[];
+}
+
+export interface CaseRecord {
+  id: number;
+  title: string;
+  description: string;
+  requester_id: string;
+  status: string;
+  classification: Partial<ClassificationEntry> & { history?: ClassificationEntry[] };
+  facts: Record<string, Fact>;
+  open_questions: string[];
+  summary: string;
+  resolution: string;
+  priority: string;
+  duplicate_of: number | null;
+  participants: string[];
+  busy: number;
+  pending_retry: number;
+  needs_human: number;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  id: number;
+  case_id: number;
+  author_type: "user" | "agent" | "event";
+  author_id: string | null;
+  content: string;
+  meta: { turn_id?: string; steps?: number };
+  created_at: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: string;
+  case_id: number | null;
+  turn_id: string | null;
+  actor_type: "agent" | "user" | "system";
+  actor_id: string | null;
+  action: string;
+  details: Record<string, unknown> & { args?: unknown; result?: string; risk?: string };
+  ok: number;
+  latency_ms: number | null;
+  case_title?: string;
+}
+
+export interface Turn {
+  turn_id: string;
+  case_id: number;
+  trigger: string | null;
+  started_at: string;
+  ended_at: string | null;
+  duration_s: number | null;
+  steps: number;
+  tool_calls: number;
+  tool_errors: number;
+  tools: string[];
+  llm_calls: number;
+  llm_errors: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  llm_ms: number;
+  cost_usd: number;
+  budget_exhausted: boolean;
+  status: "completed" | "failed" | "running" | "incomplete";
+}
+
+export interface FixAttempt {
+  id: number;
+  attempt_no: number;
+  hypothesis: string;
+  root_cause: string;
+  changed_files: string[];
+  diff: string;
+  base_attempt_id: number | null;
+  test_status: "not_run" | "passed" | "failed" | "error";
+  test_output: string;
+  created_at: string;
+}
+
+export interface PullRequest {
+  id: number;
+  case_id: number;
+  attempt_id: number;
+  title: string;
+  description: string;
+  diff: string;
+  status: "open" | "merged" | "rejected";
+  reviewer_id: string | null;
+  review_comment: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Ticket {
+  id: number;
+  case_id: number;
+  kind: string;
+  title: string;
+  description: string;
+  acceptance_criteria: string[];
+  assignee_role: string;
+  status: TicketStatus;
+  blocked_reason: string | null;
+  depends_on: number[];
+  created_at: string;
+  updated_at: string;
+  case_title?: string;
+}
+
+export type TicketStatus = "todo" | "in_progress" | "blocked" | "done" | "wont_do";
+
+export interface Approval {
+  id: number;
+  case_id: number;
+  kind: string;
+  subject_ref: string | null;
+  requested_role: string;
+  summary: string;
+  status: "pending" | "approved" | "rejected" | "superseded";
+  decided_by: string | null;
+  comment: string | null;
+  created_at: string;
+  decided_at: string | null;
+  case_title?: string;
+}
+
+export interface Decision {
+  id: number;
+  case_id: number;
+  topic: string;
+  statement: string;
+  status: "proposed" | "agreed" | "superseded" | "rejected";
+  source_user: string | null;
+  agreed_by: string | null;
+  superseded_by: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Conflict {
+  id: number;
+  case_id: number;
+  decision_id: number;
+  existing_statement: string;
+  proposed_statement: string;
+  raised_by: string | null;
+  rationale: string;
+  status: "open" | "resolved";
+  resolution: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  case_title?: string;
+}
+
+export interface Prd {
+  case_id: number;
+  version: number;
+  sections: Record<string, string>;
+  status: "draft" | "approved" | "awaiting_approval" | string;
+  updated_at: string;
+}
+
+export interface PrdVersionMeta {
+  version: number;
+  change_note: string;
+  author: string;
+  created_at: string;
+}
+
+export interface PrdVersion extends PrdVersionMeta {
+  sections: Record<string, string>;
+  decisions: Decision[];
+}
+
+export interface Followup {
+  id: number;
+  case_id: number;
+  due_at: string;
+  reason: string;
+  status: "pending" | "done";
+  created_at: string;
+}
+
+export interface FeedbackEntry {
+  id: number;
+  case_id: number;
+  user_id: string;
+  target: string;
+  verdict: string;
+  correction: string | null;
+  comment: string | null;
+  created_at: string;
+}
+
+export interface SimilarCase {
+  case_id: number;
+  title: string;
+  status: string;
+  category: Category | null;
+  score: number;
+  likely_duplicate: boolean;
+  matched_terms: string[];
+  summary: string;
+  resolution: string;
+}
+
+export interface Metrics {
+  llm: { calls: number; failed_calls: number; prompt_tokens: number; completion_tokens: number; est_cost_usd: number;
+    latency_ms_p50: number; latency_ms_p95: number };
+  agent: { turns: number; avg_llm_calls_per_turn: number; tool_calls: number; tool_errors: number; tool_error_rate: number;
+    tool_usage: Record<string, number>; reclassifications: number; step_budget_exhausted: number };
+  quality: { feedback_total: number; feedback_incorrect: number; classification_corrections: number };
+  cases: { total: number; by_status: Record<string, number> };
+}
+
+export interface CaseDetail {
+  case: CaseRecord;
+  messages: Message[];
+  prd: Prd | null;
+  prd_sections: string[];
+  prd_versions: PrdVersionMeta[];
+  decisions: Decision[];
+  conflicts: Conflict[];
+  attempts: FixAttempt[];
+  pull_requests: PullRequest[];
+  tickets: Ticket[];
+  approvals: Approval[];
+  followups: Followup[];
+  feedback: FeedbackEntry[];
+  activity: AuditEntry[];
+  turns: Turn[];
+  similar_cases: SimilarCase[];
+  metrics: Metrics;
+}
+
+export interface Notification {
+  id: number;
+  recipient: string;
+  case_id: number | null;
+  message: string;
+  read: number;
+  created_at: string;
+}
+
+export interface SeriesPoint {
+  t: string;
+  created: number;
+  resolved: number;
+  escalated: number;
+  llm_calls: number;
+  tokens: number;
+  tool_calls: number;
+  tool_errors: number;
+}
+
+export interface Outcomes {
+  total: number;
+  by_status: Record<string, number>;
+  open: number;
+  resolved: number;
+  escalated: number;
+  duplicates: number;
+  autonomous: number;
+  decided: number;
+  autonomous_rate: number | null;
+  escalation_rate: number | null;
+  resolution_minutes_avg: number | null;
+  resolution_minutes_median: number | null;
+}
+
+export interface Analytics {
+  bucket: "hour" | "day";
+  series: SeriesPoint[];
+  outcomes: Outcomes;
+  classification: { by_category: Record<string, number>; reclassifications: number; human_corrections: number;
+    labelled: number; correct: number; accuracy: number | null };
+  tools: { name: string; calls: number; errors: number; avg_ms: number; p95_ms: number }[];
+  llm: {
+    calls: number; failed: number; prompt_tokens: number; completion_tokens: number; cost_usd: number;
+    latency_ms_p50: number; latency_ms_p95: number; latency_ms_avg: number;
+    by_model: { model: string; calls: number; tokens: number; failed: number }[];
+    by_case: { case_id: number; title: string; calls: number; prompt_tokens: number; completion_tokens: number; cost_usd: number }[];
+    recent: { id: number; ts: string; case_id: number | null; latency_ms: number; prompt_tokens: number; completion_tokens: number; ok: boolean }[];
+  };
+  turns: { count: number; avg_steps: number; avg_duration_s: number | null; avg_llm_calls: number; budget_exhausted: number; llm_errors: number };
+  fixes: { attempts: number; passed: number; failed: number; errored: number; prs: number; prs_merged: number; prs_rejected: number; prs_open: number };
+  approvals: { by_kind: { kind: string; pending: number; approved: number; rejected: number; superseded: number }[];
+    pending: number; avg_wait_minutes: number | null };
+}
+
+export interface Overview {
+  user: Me;
+  counts: { total: number; active: number; resolved: number; escalated: number; waiting_on_humans: number;
+    my_approvals: number; open_conflicts: number; unread_notifications: number };
+  outcomes: Outcomes;
+  series: SeriesPoint[];
+  bucket: "hour" | "day";
+  llm_summary: { calls: number; failed: number; prompt_tokens: number; completion_tokens: number;
+    latency_ms_p50: number; latency_ms_p95: number; cost_usd: number };
+  approvals: Approval[];
+  attention: { id: number; title: string; status: string; needs_human: boolean; error: string }[];
+  recent_cases: { id: number; title: string; status: string; priority: string; category: Category | null; busy: boolean; updated_at: string }[];
+  activity: AuditEntry[];
+  health: {
+    llm: { provider: string; model: string; configured: boolean };
+    last_call: { ts: string; ok: number; latency_ms: number; error: string | null; model: string } | null;
+    recent_error_rate: number | null;
+    busy_cases: number;
+    pending_retries: number;
+    needs_human: number;
+    faults: string[];
+    worker_running: boolean;
+    live_clients: number;
+    autofix_enabled: boolean;
+  };
+}
+
+export interface KnowledgeItem {
+  id: string;
+  kind: string;
+  title: string;
+  status: string;
+  authority: number;
+  superseded_by: string | null;
+  updated: string;
+  source: string;
+  preview?: string;
+  words?: number;
+  score?: number;
+  relevance?: number;
+  content?: string;
+  signals?: { lexical_rank: number | null; bm25: number; semantic_rank: number | null; semantic: number | null; matched_terms: string[] };
+}
+
+export interface KnowledgeDetail {
+  id: string;
+  kind: string;
+  title: string;
+  content: string;
+  source: string;
+  authority: number;
+  status: string;
+  superseded_by: string | null;
+  updated_at: string;
+  words: number;
+  supersedes: { id: string; title: string }[];
+  related: KnowledgeItem[];
+}
+
+export interface EvalCaseRow {
+  case: string;
+  result: "PASS" | "FAIL" | "ERROR";
+  checks: string;
+  category: string;
+  status: string;
+  calls: string;
+  tokens: string;
+  time: string;
+  expected_category: string[] | null;
+  category_correct: boolean | null;
+}
+
+export interface EvalRun {
+  name: string;
+  model: string | null;
+  cases: EvalCaseRow[];
+  passed: number;
+  total: number;
+  failed_checks: string[];
+}
+
+export interface EvalResults {
+  runs: EvalRun[];
+  summary: { runs: number; case_runs: number; passed: number; classification_graded: number;
+    classification_correct: number; classification_accuracy: number | null };
+}
+
+export interface SystemInfo {
+  uptime_s: number;
+  python: string;
+  db_bytes: number;
+  tables: Record<string, number>;
+  worker_running: boolean;
+  followup_interval_s: number;
+  live_clients: number;
+  agent: Record<string, number | boolean>;
+  llm: { provider: string; model: string; base_url: string; configured: boolean; min_interval_s: number; timeout_s: number;
+    max_retries: number; temperature: number | null; cost_per_mtok_in: number; cost_per_mtok_out: number; presets: string[] };
+  embeddings: { enabled: boolean; model: string | null; cooling_down: boolean; last_error: string | null };
+  busy_cases: { id: number; title: string }[];
+}
+
+export interface RolesInfo {
+  roles: { role: Role; description: string; all: boolean; permissions: string[] }[];
+  permissions: string[];
+  agent_tools: { name: string; risk: string; enabled: boolean; description: string }[];
+}
+
+export interface Fault {
+  name: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface Health {
+  ok: boolean;
+  uptime_s: number;
+  llm: { provider: string; model: string; configured: boolean; base_url: string };
+  autofix_enabled: boolean;
+  embeddings: boolean;
+}

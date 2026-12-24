@@ -1,0 +1,260 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle, ArrowDown, Bell, CircleDot, Clock3, Copy as CopyIcon, GitMerge, Info, RotateCw, Scale, SendHorizonal, ShieldCheck,
+  Sparkles, TriangleAlert, UserPlus, Wrench, type LucideIcon,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { CopyButton } from "@/components/Code";
+import { LogoMark } from "@/components/Logo";
+import { Markdown } from "@/components/Markdown";
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/overlay";
+import { Avatar, Badge, Kbd, Spinner } from "@/components/ui/primitives";
+import { api } from "@/lib/api";
+import { absoluteTime, clockTime, relativeTime, ROLE_LABEL } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import type { CaseDetail, Message } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+function eventIcon(text: string): { icon: LucideIcon; tone: string } {
+  const t = text.toLowerCase();
+  if (t.startsWith("i couldn't reach the ai model") || t.includes("not configured")) return { icon: AlertTriangle, tone: "text-danger" };
+  if (t.includes("escalat")) return { icon: TriangleAlert, tone: "text-danger" };
+  if (t.startsWith("status:")) return { icon: CircleDot, tone: "text-accent" };
+  if (t.startsWith("classif")) return { icon: Sparkles, tone: "text-violet" };
+  if (t.includes("merged")) return { icon: GitMerge, tone: "text-success" };
+  if (t.includes(" approved ap-") || t.includes(" rejected ap-")) return { icon: ShieldCheck, tone: "text-success" };
+  if (t.includes("conflict")) return { icon: Scale, tone: "text-warning" };
+  if (t.startsWith("notified")) return { icon: Bell, tone: "text-fg-subtle" };
+  if (t.includes("follow-up") || t.startsWith("reminder")) return { icon: Clock3, tone: "text-warning" };
+  if (t.includes(" added ")) return { icon: UserPlus, tone: "text-fg-subtle" };
+  if (t.startsWith("continuing automatically")) return { icon: RotateCw, tone: "text-fg-subtle" };
+  if (t.startsWith("marked as duplicate") || t.startsWith("duplicate report")) return { icon: CopyIcon, tone: "text-fg-subtle" };
+  return { icon: Info, tone: "text-fg-subtle" };
+}
+
+function EventRow({ m }: { m: Message }) {
+  const [open, setOpen] = useState(false);
+  const { icon: Icon, tone } = eventIcon(m.content);
+  const long = m.content.length > 180;
+  return (
+    <div className="group flex items-start gap-2.5 px-4 py-1 md:px-6">
+      <span className={cn("mt-[3px] flex size-5 shrink-0 items-center justify-center", tone)}><Icon className="size-3.5" /></span>
+      <button type="button" disabled={!long} onClick={() => setOpen(!open)}
+        className={cn("min-w-0 flex-1 text-left text-[12.5px] leading-relaxed text-fg-muted", !open && long && "line-clamp-2", long && "cursor-pointer")}>
+        {m.content}
+      </button>
+      <Tooltip content={absoluteTime(m.created_at)}>
+        <span className="mt-[3px] shrink-0 text-[11px] tabular-nums text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100">{clockTime(m.created_at)}</span>
+      </Tooltip>
+    </div>
+  );
+}
+
+function MessageRow({ m }: { m: Message }) {
+  const { userById } = useSession();
+  const agent = m.author_type === "agent";
+  const author = agent ? null : userById(m.author_id);
+  return (
+    <article className={cn("group relative flex gap-3 px-4 py-3 md:px-6", agent && "bg-accent/[0.035]")}>
+      {agent && <span className="absolute inset-y-0 left-0 w-[2px] bg-accent/60" />}
+      <div className="pt-0.5">{agent ? <LogoMark size={26} /> : <Avatar name={author?.name ?? m.author_id ?? "?"} id={m.author_id} size={26} />}</div>
+      <div className="min-w-0 flex-1">
+        <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="text-[13px] font-semibold text-fg">{agent ? "Resolver" : author?.name ?? m.author_id}</span>
+          {agent ? <Badge tone="accent">AI agent</Badge> : author && <span className="text-[12px] text-fg-subtle">{author.title} · {ROLE_LABEL[author.role]}</span>}
+          <Tooltip content={absoluteTime(m.created_at)}>
+            <time className="text-[11.5px] text-fg-subtle" dateTime={m.created_at}>{relativeTime(m.created_at)}</time>
+          </Tooltip>
+          {agent && m.meta?.steps != null && <span className="text-[11.5px] text-fg-subtle">· {m.meta.steps} step{m.meta.steps === 1 ? "" : "s"}</span>}
+          <CopyButton text={m.content} className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" />
+        </header>
+        <Markdown className="mt-1">{m.content}</Markdown>
+      </div>
+    </article>
+  );
+}
+
+function WorkingIndicator({ detail }: { detail: CaseDetail }) {
+  const turn = detail.turns.find((t) => t.status === "running") ?? detail.turns[0];
+  const lastTool = detail.activity.find((a) => a.action.startsWith("tool."));
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((x) => x + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const started = turn ? new Date(turn.started_at).getTime() : Date.now();
+  const elapsed = Math.max(0, Math.round((Date.now() - started) / 1000));
+  return (
+    <div className="mx-4 my-2 rounded-lg border border-accent/25 bg-accent/[0.05] px-3.5 py-2.5 md:mx-6" role="status" aria-live="polite">
+      <div className="flex items-center gap-2.5 text-[13px] text-fg">
+        <LogoMark size={20} />
+        <span className="font-medium">Resolver is working</span>
+        <Spinner className="text-accent" />
+        <span className="ml-auto text-[11.5px] tabular-nums text-fg-subtle">{elapsed < 3600 ? `${elapsed}s` : ""}</span>
+      </div>
+      {turn && turn.tools.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 pl-[30px]">
+          {turn.tools.slice(-6).map((t, i, arr) => (
+            <span key={t + i} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]",
+              i === arr.length - 1 ? "border-accent/40 bg-accent/10 text-accent" : "border-border bg-surface text-fg-subtle")}>
+              <Wrench className="size-3" />{t}
+            </span>
+          ))}
+          <span className="text-[11.5px] text-fg-subtle">· {turn.tool_calls} tool calls · {turn.llm_calls} model calls</span>
+        </div>
+      )}
+      {!turn?.tools.length && lastTool && (
+        <p className="mt-1 pl-[30px] text-[12px] text-fg-subtle">Last action: {lastTool.action.slice(5)}</p>
+      )}
+    </div>
+  );
+}
+
+function suggestions(detail: CaseDetail, meId?: string): string[] {
+  const c = detail.case;
+  const mine = c.requester_id === meId || c.participants.includes(meId ?? "");
+  const out: string[] = [];
+  if (c.status === "awaiting_validation" && mine) out.push("Yes, I checked and it's working now.", "No, the problem is still there.");
+  if (c.status === "resolved" && mine) out.push("This is happening again.");
+  if (detail.attempts.length) out.push("What was the root cause?");
+  if (detail.prd) out.push("Summarise the PRD decisions so far.");
+  out.push("What have you found so far?", "What happens next, and who is it waiting on?");
+  return [...new Set(out)].slice(0, 4);
+}
+
+const draftKey = (id: number) => `resolver.draft.${id}`;
+
+export function Conversation({ detail }: { detail: CaseDetail }) {
+  const { me } = useSession();
+  const qc = useQueryClient();
+  const c = detail.case;
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const lastCount = useRef(0);
+  const [unseen, setUnseen] = useState(0);
+  const [text, setText] = useState(() => sessionStorage.getItem(draftKey(c.id)) ?? "");
+  const area = useRef<HTMLTextAreaElement>(null);
+
+  // Drafts survive switching cases and live updates.
+  useEffect(() => {
+    setText(sessionStorage.getItem(draftKey(c.id)) ?? "");
+    stick.current = true;
+    lastCount.current = 0;
+  }, [c.id]);
+  useEffect(() => {
+    try {
+      if (text) sessionStorage.setItem(draftKey(c.id), text);
+      else sessionStorage.removeItem(draftKey(c.id));
+    } catch {
+      /* ignore */
+    }
+  }, [text, c.id]);
+
+  // Keep the reader's scroll position: follow new messages only when already at the bottom.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const added = detail.messages.length - lastCount.current;
+    if (lastCount.current === 0 || stick.current) {
+      el.scrollTop = el.scrollHeight;
+      setUnseen(0);
+    } else if (added > 0) {
+      setUnseen((u) => u + added);
+    }
+    lastCount.current = detail.messages.length;
+  }, [detail.messages.length, c.busy]);
+
+  const onScroll = () => {
+    const el = scroller.current!;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (stick.current) setUnseen(0);
+  };
+
+  const send = useMutation({
+    mutationFn: (body: string) => api.sendMessage(c.id, body),
+    onSuccess: () => {
+      setText("");
+      stick.current = true;
+      qc.invalidateQueries({ queryKey: ["case", c.id] });
+    },
+    onError: (e: Error) => toast.error("Message not sent", { description: e.message }),
+  });
+  const retry = useMutation({
+    mutationFn: () => api.retry(c.id),
+    onSuccess: () => toast.success("Retrying the agent turn"),
+    onError: (e: Error) => toast.error("Retry failed", { description: e.message }),
+  });
+
+  const submit = () => {
+    const body = text.trim();
+    if (body && !send.isPending) send.mutate(body);
+  };
+  const chips = useMemo(() => suggestions(detail, me?.id), [detail, me?.id]);
+
+  // auto-size the composer
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [text]);
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col bg-surface">
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto py-3" aria-label="Conversation">
+        {detail.messages.map((m) => (m.author_type === "event" ? <EventRow key={m.id} m={m} /> : <MessageRow key={m.id} m={m} />))}
+        {!!c.busy && <WorkingIndicator detail={detail} />}
+      </div>
+
+      {unseen > 0 && (
+        <button onClick={() => { const el = scroller.current!; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }}
+          className="absolute bottom-[132px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-medium text-fg shadow-pop animate-pop-in">
+          <ArrowDown className="size-3.5" /> {unseen} new
+        </button>
+      )}
+
+      {c.last_error && !c.busy && (
+        <div className="mx-4 mb-2 flex items-start gap-2.5 rounded-lg border border-danger/30 bg-danger/[0.07] px-3 py-2 text-[12.5px] md:mx-6" role="alert">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-fg">The last agent turn did not finish</p>
+            <p className="line-clamp-2 text-fg-muted">{c.last_error}</p>
+            <p className="mt-0.5 text-fg-subtle">Your input is saved. Resolver retries automatically, or retry now.</p>
+          </div>
+          <Button size="sm" variant="secondary" loading={retry.isPending} onClick={() => retry.mutate()}><RotateCw /> Retry</Button>
+        </div>
+      )}
+
+      <div className="border-t border-border bg-surface px-3 pb-3 pt-2 md:px-5">
+        <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
+          {chips.map((s) => (
+            <button key={s} onClick={() => { setText(s); area.current?.focus(); }}
+              className="shrink-0 rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[12px] text-fg-muted transition-colors hover:border-border-strong hover:text-fg">
+              {s}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-end gap-2 rounded-lg border border-border bg-bg-subtle p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-accent/50 focus-within:ring-[3px] focus-within:ring-accent/12">
+          <textarea ref={area} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={20000}
+            aria-label="Reply to Resolver"
+            placeholder={c.busy ? "Resolver is working. You can still add information…" : "Reply to Resolver…"}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2 text-[13.5px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle" />
+          <Button variant="primary" size="icon" onClick={submit} disabled={!text.trim()} loading={send.isPending} aria-label="Send">
+            {!send.isPending && <SendHorizonal />}
+          </Button>
+        </div>
+        <p className="mt-1.5 hidden items-center gap-1 text-[11px] text-fg-subtle sm:flex">
+          <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd><Kbd>Enter</Kbd> new line · drafts are kept per case
+        </p>
+      </div>
+    </div>
+  );
+}

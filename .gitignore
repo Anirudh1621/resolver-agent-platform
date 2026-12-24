@@ -11,3 +11,6 @@ evals/results/*.json
 node_modules/
 frontend/dist/
 .vscode/
+*.tsbuildinfo
+frontend/test-results/
+frontend/playwright-report/

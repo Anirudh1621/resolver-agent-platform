@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import {
   BarChart3, BookOpen, CornerDownLeft, FileSearch, Inbox, KanbanSquare, LayoutDashboard, Moon, Plus, Settings, ShieldCheck,
   UserRound, type LucideIcon,
@@ -14,10 +14,10 @@ import { ROLE_LABEL } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 
-function Item({ icon: Icon, children, onSelect, value, hint }:
-  { icon: LucideIcon; children: ReactNode; onSelect: () => void; value: string; hint?: ReactNode }) {
+function Item({ icon: Icon, children, onSelect, value, hint, keywords }:
+  { icon: LucideIcon; children: ReactNode; onSelect: () => void; value: string; hint?: ReactNode; keywords?: string[] }) {
   return (
-    <Command.Item value={value} onSelect={onSelect}
+    <Command.Item value={value} onSelect={onSelect} keywords={keywords}
       className="flex h-9 cursor-default items-center gap-2.5 rounded-md px-2.5 text-[13px] text-fg-muted outline-none data-[selected=true]:bg-surface-2 data-[selected=true]:text-fg">
       <Icon className="size-[15px] shrink-0 text-fg-subtle" />
       <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{children}</span>
@@ -25,6 +25,11 @@ function Item({ icon: Icon, children, onSelect, value, hint }:
     </Command.Item>
   );
 }
+
+// Always offered while typing, but scored just above zero so it sorts after every real match.
+const KNOWLEDGE_SEARCH = "__search_knowledge__";
+const filter = (value: string, search: string, keywords?: string[]) =>
+  value === KNOWLEDGE_SEARCH ? 0.001 : defaultFilter(value, search, keywords);
 
 const group = "px-1 [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-fg-subtle";
 
@@ -57,7 +62,7 @@ export function CommandPalette({ open, onOpenChange, onNewCase }:
         <DialogPrimitive.Content className="fixed left-1/2 top-[14vh] z-50 w-[calc(100vw-24px)] max-w-[600px] -translate-x-1/2 overflow-hidden rounded-xl border border-border bg-surface shadow-pop animate-pop-in">
           <DialogPrimitive.Title className="sr-only">Command palette</DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">Search cases, pages and actions</DialogPrimitive.Description>
-          <Command label="Command palette" loop>
+          <Command label="Command palette" loop filter={filter}>
             <div className="flex items-center gap-2 border-b border-border px-3.5">
               <FileSearch className="size-4 text-fg-subtle" />
               <Command.Input value={search} onValueChange={setSearch} autoFocus placeholder="Search cases, pages, actions…"
@@ -67,13 +72,8 @@ export function CommandPalette({ open, onOpenChange, onNewCase }:
             <Command.List className="max-h-[400px] overflow-y-auto pb-1.5">
               <Command.Empty className="py-10 text-center text-[13px] text-fg-subtle">No results.</Command.Empty>
               <Command.Group heading="Actions" className={group}>
-                <Item icon={Plus} value="new request raise create case" onSelect={() => run(onNewCase)}>New request</Item>
-                {search.trim().length > 1 && (
-                  <Item icon={BookOpen} value={`search knowledge ${search}`} onSelect={() => run(() => navigate(`/knowledge?q=${encodeURIComponent(search.trim())}`))}>
-                    Search knowledge for “{search.trim()}”
-                  </Item>
-                )}
-                <Item icon={Moon} value="toggle theme dark light" onSelect={() => run(toggle)}>
+                <Item icon={Plus} value="new request" keywords={["raise request", "create case", "new case", "report a problem"]} onSelect={() => run(onNewCase)}>New request</Item>
+                <Item icon={Moon} value="switch theme" keywords={["light theme", "dark theme", "light mode", "dark mode", "appearance"]} onSelect={() => run(toggle)}>
                   Switch to {resolved === "dark" ? "light" : "dark"} theme
                 </Item>
               </Command.Group>
@@ -95,6 +95,14 @@ export function CommandPalette({ open, onOpenChange, onNewCase }:
                     hint={<CornerDownLeft className="size-3.5 text-fg-subtle" />}>{p.label}</Item>
                 ))}
               </Command.Group>
+              {search.trim().length > 1 && (
+                <Command.Group heading="Search" className={group}>
+                  <Item icon={BookOpen} value={KNOWLEDGE_SEARCH}
+                    onSelect={() => run(() => navigate(`/knowledge?q=${encodeURIComponent(search.trim())}`))}>
+                    Search knowledge for “{search.trim()}”
+                  </Item>
+                </Command.Group>
+              )}
               <Command.Group heading="Switch persona" className={group}>
                 {users.filter((u) => u.id !== me?.id).map((u) => (
                   <Item key={u.id} icon={UserRound} value={`switch persona sign in as ${u.name} ${u.role} ${u.title}`}

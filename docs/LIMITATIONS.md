@@ -1,8 +1,13 @@
 # Known limitations and unresolved problems
 
 ## Status of verification
-- **The 35 platform tests and the sample service's 13 tests pass**, and the UI renders without errors in a
-  headless DOM check. Together these cover all guards, flows, failure paths and the adapter (mocked HTTP).
+- **The 60 platform tests and the sample service's 13 tests pass.** Together they cover all guards, flows, failure
+  paths, the adapter (mocked HTTP), the API's permission scoping, the event stream and hybrid retrieval.
+- **The web app type-checks and builds.** Every page was driven in headless Edge at desktop (1440 px), tablet
+  (820 px) and phone (390 px) widths, in light and dark themes, with no console errors. There are no automated
+  browser tests in the suite yet.
+- **Not verified here:** the Docker image was not built on this machine (no Docker available), and semantic
+  retrieval was tested with a deterministic fake embedder, not against a live embeddings endpoint.
 - **Live-model runs (Gemini free tier) so far:**
   - Scenarios 2, 3, 4 and 5 pass on `gemini-flash-lite-latest`. Scenario 3 also passes on `gemini-flash-latest`.
     See docs/EVALUATION.md for the table.
@@ -51,11 +56,16 @@
   Replace `auth.current_user` with SSO/JWT for real use.
 - Single process: SQLite, in-process thread pool, in-process follow-up worker. Running several instances needs
   Postgres, a shared queue and distributed locks.
-- Retrieval is TF-IDF (no semantic matching). Paraphrases with no shared words may be missed.
+- Retrieval is keyword-based (BM25) unless `EMBEDDINGS_ENABLED=true`. Without embeddings, paraphrases with no shared
+  words may be missed; with them, every search spends extra free-tier quota.
 - Workspaces are full directory copies (fine for a small service, not for a large monorepo, where git worktrees would be used).
 - Test runs execute model-written code in a subprocess on the host without OS-level sandboxing. A container or
   VM per run is needed for untrusted repositories.
 - Conflict *detection* relies on the model noticing contradictions. Only the *overwrite* is impossible
   (enforced in code). A contradiction phrased under a different topic key could be recorded as a separate decision.
-- The UI polls every 2.5 s; no websockets.
+- Live updates use an in-process event bus. Several API replicas would need a shared channel (Postgres
+  LISTEN/NOTIFY or Redis) so every browser gets every change notice.
+- Agent replies arrive whole when a turn ends, not token by token. Progress while the agent works shows which tools
+  it is running, not partial text.
+- The web app shell is about 190 KB gzipped. Pages load on demand; the pages with charts add about 140 KB.
 - On Render's free tier the filesystem is ephemeral: data resets on redeploy or sleep.

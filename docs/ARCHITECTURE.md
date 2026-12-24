@@ -3,9 +3,9 @@
 ## 1. Shape of the system
 
 ```
- Business user / PM / Engineer / Compliance (browser UI, role selected per user)
-        |  REST (FastAPI)                                 ^ notifications, timeline events
-        v                                                 |
+ Business user / PM / Engineer / Compliance (React web app, persona per user)
+        |  REST (resolver/api/* routers)                  ^ server-sent events: change notices,
+        v                                                 |   client re-fetches what changed
  +--------------------------- resolver ---------------------------------------------+
  |  workflow.py  human actions: create case, reply, approve/reject, merge PR,       |
  |               resolve conflict, update ticket, feedback -> lesson; RBAC checks   |
@@ -19,19 +19,32 @@
  |        v                  v                         v                             |
  |   SQLite (db.py)     sandbox.py                knowledge.py                        |
  |   cases, messages,   prod copy (read-only),    policies, docs, past bugs, PRDs,    |
- |   facts, PRD+versions, workspaces per attempt, resolved cases, lessons; TF-IDF     |
- |   decisions, conflicts, pytest runner, merge    retrieval with authority/status    |
+ |   facts, PRD+versions, workspaces per attempt, resolved cases, lessons; BM25 +     |
+ |   decisions, conflicts, pytest runner, merge    optional embeddings, fused (RRF)   |
  |   approvals, tickets, (human only)                                                  |
  |   audit_log, llm_calls                                                              |
  |                                                                                    |
  |  follow-up worker (thread): due follow-ups -> agent turn; approval reminders;      |
  |  retry of failed turns                                                             |
  |  llm/openai_compat.py: Gemini / Groq / Ollama (free), rate limiting + retries      |
+ |  events.py: in-process bus; db writes publish {kind, case_id} -> /api/events       |
  +------------------------------------------------------------------------------------+
 ```
 
 Single process, single SQLite file, no framework beyond FastAPI. That is deliberate: every part of the
 control flow fits on a screen and can be changed live (see section 10).
+
+- **API:** `resolver/main.py` only wires middleware (request ids, security headers, a safe 500 response) and routers.
+  The endpoints live in `resolver/api/`: `cases.py`, `hitl.py` (approvals, conflicts, tickets, notifications),
+  `insights.py` (overview, analytics, metrics, recorded evals), `knowledge_api.py`, `admin.py` and `stream.py`
+  (server-sent events). Request bodies are validated pydantic models with length limits and literal enums.
+- **Web app:** `frontend/` is a React + TypeScript single-page app (Vite, Tailwind CSS, Radix primitives,
+  TanStack Query). `npm run build` writes `frontend/dist`, which `resolver/web.py` serves with an SPA fallback.
+  API routes are never shadowed. The app keeps no business logic: every action is an API call, so the server
+  stays the only authority on permissions.
+- **Live updates:** writes that matter (`db.audit`, `add_message`, `update_case`, `notify`) publish a change notice.
+  `/api/events` drops notices for cases the user cannot see and batches the rest for 150 ms. The browser then
+  invalidates exactly the affected queries. The stream carries no case data.
 
 ## 2. The agent loop (dynamic, not a hard-coded workflow)
 
@@ -74,7 +87,7 @@ That is how it "remembers previous responses and avoids redundant questions": th
 every turn, marked "do not ask again". Multiple stakeholders can post on the same case. Each message is
 attributed by name, title and role, so the agent can tell who said what.
 
-You can see exactly what the model sees with **Overview > Show the agent's case file** (`GET /api/cases/{id}/context`).
+You can see exactly what the model sees with **Overview > Agent's case file** in the case inspector (`GET /api/cases/{id}/context`).
 
 ## 4. Tools and the permission model
 
@@ -147,11 +160,24 @@ status, superseded_by, updated) and items learned at runtime:
 - **Incorrect AI decisions**: human feedback becomes a `lesson` item (authority above docs), injected into the case file of similar future cases.
 - **Conflicting or outdated information**: every result carries kind, authority, status and date; superseded items are shown but flagged and demoted. The prompt says policy > lesson > doc > case, and newer > older, and asks the agent to state which source it relied on.
 
+**Ranking.** `knowledge.search` ranks by BM25. When `EMBEDDINGS_ENABLED=true` it also embeds the query and
+documents through the provider's OpenAI-compatible `/embeddings` endpoint, caching document vectors in SQLite by
+content hash. The two rankings are combined with reciprocal rank fusion, then adjusted for authority and
+supersession. Any embedding failure falls back to keywords and starts a 5-minute cooldown. Each result reports
+its signals (keyword rank, BM25, semantic rank and similarity, matched terms), and so does the Knowledge page.
+**Duplicate detection** uses TF-IDF cosine over each case's request, summary and resolution, so the threshold is
+stable: at 0.3 or above a case is shown as a *likely duplicate* with the shared terms, and the agent decides.
+
 ## 8. Observability and auditability
 
 - `audit_log`: every tool call (args, truncated result, ok, latency), status change, reclassification, decision, approval, merge, RBAC denial, fault toggle, turn start/end, LLM error.
 - `llm_calls`: tokens in/out, latency, estimated cost (`LLM_COST_PER_MTOK_*`), failures, per case and turn.
-- UI: **Activity** tab (per-case trace), **Metrics** page (p50/p95 latency, tokens, cost, tool error rate, re-classifications, step-budget exhaustion, human corrections), **Admin** audit tail.
+- `metrics.turn_summaries`: per turn, the trigger, duration, tools used, tool and model errors, tokens, cost and whether the step budget ran out.
+- Every API response carries an `X-Request-ID`, and the server logs one line per API call.
+- UI: the **Activity** tab (turn timeline with each tool call's input, output, risk and latency), the **Analytics**
+  page (outcomes, autonomous and escalation rates, latency distribution, tool reliability, cost by case, recorded
+  evaluation runs, CSV/JSON export) and **Admin** (filterable, paginated audit log; system health; role matrix).
+  Only recorded actions and evidence are shown. The model's private reasoning is not stored.
 
 ## 9. Latency and cost
 
@@ -172,4 +198,7 @@ status, superseded_by, updated) and items learned at runtime:
 | Change agent behaviour or priorities | `agent/prompts.py` |
 | Change what the agent remembers or sees | `agent/context.py` (`render_case_file`) |
 | New role or permission | `ROLE_PERMISSIONS` in `auth.py` |
-| New failure to inject | `FAULTS` in `main.py` + a `db.fault_enabled(...)` check where it applies |
+| New failure to inject | `FAULTS` in `resolver/api/admin.py` + a `db.fault_enabled(...)` check where it applies |
+| New API endpoint | the matching router in `resolver/api/`; reuse `User` and `visible_case` from `deps.py` for permissions |
+| New screen or panel | `frontend/src/pages/` or `frontend/src/components/case/`; add the call to `lib/api.ts` and the shape to `lib/types.ts` |
+| Something new should update live | publish from the write path (`events.publish(kind, case_id)`) and map the kind to query keys in `frontend/src/lib/realtime.tsx` |

@@ -1,14 +1,15 @@
 # Demo walkthrough
 
-Start the app (`python -m uvicorn resolver.main:app`), open http://127.0.0.1:8000. Switch users with
-**Acting as** (top right). Keep the right-hand **Activity** tab open to show the agent's tool calls live.
-Free-tier turns take 30-120 s.
+Build the web app once (`cd frontend && npm ci && npm run build`), start the server
+(`python -m uvicorn resolver.main:app`) and open http://127.0.0.1:8000. Pick a persona on the sign-in screen; switch
+later from the account menu at the bottom of the sidebar. In a case, keep the inspector's **Activity** tab open to
+show the agent's tool calls as they happen. Free-tier turns take 30-120 s.
 
-Reset between runs: stop the server, delete `data/`, start again (or **Admin > Reset sample service** to
-undo merged fixes only).
+Reset between runs: stop the server, delete `data/`, start again (or **Admin > Demo controls > Reset sample
+service** to undo merged fixes only).
 
 ## Scenario 1: Ambiguous bug: "The collection dashboard is showing incorrect numbers."
-1. As **Riya**, click the example and **Raise request**.
+1. As **Riya**, click **New request** (or press <kbd>Ctrl</kbd>+<kbd>K</kbd>), pick the example and **Raise request**.
 2. Expected agent behaviour: it doesn't jump to a fix. It asks *which date/portfolio, compared with what
    source* (or investigates first: reconciliation warnings in the logs already show the mismatch).
 3. Reply: "9 Dec, all portfolios, Finance's ledger shows less than the dashboard."
@@ -17,8 +18,9 @@ undo merged fixes only).
    `search_knowledge` (metric definitions: SUCCESS only, IST business day).
 5. Classification **bug** with evidence -> `propose_fix` (+ regression test) -> `run_tests` -> PR.
    If the first attempt only patches one query, `test_by_channel_sums_to_total` fails, which is scenario 5 happening naturally.
-6. Show **Fix & PRs**: hypothesis, diff, test output. Switch to **Dev** and approve the PR. Explain that
-   this is the only way code reaches "production".
+6. Show **Fix & PRs**: root cause, the PR's diff, and each attempt's hypothesis and test results. Switch to **Dev**
+   and approve the PR (from the case or the **Approvals** page). Explain that this is the only way code reaches
+   "production".
 7. The agent wakes on the merge, re-checks the API against the ledger, and asks Riya to confirm
    (`awaiting_validation`). Riya: "Yes, matches now" -> resolved, and the resolution is saved to knowledge.
 
@@ -30,8 +32,10 @@ undo merged fixes only).
    auto-skip of unreachable numbers).
 3. Answer a couple of questions ("PTPs per agent per day"; "results within a quarter").
 4. Show the **PRD** tab: versioned sections, unknowns in open questions rather than invented numbers, success
-   metrics with baselines, acceptance criteria. The agent requests PM approval.
-5. As **Priya**, approve: the agent creates engineering tickets with acceptance criteria and dependencies.
+   metrics with baselines, acceptance criteria. **Compare** shows the word-level changes between versions. The
+   agent requests PM approval.
+5. As **Priya**, approve: the agent creates engineering tickets with acceptance criteria and dependencies. They
+   appear on the **Tickets** board, where moving one to *Blocked* asks for a reason and wakes the agent.
 
 ## Scenario 3: Incorrect initial classification: "...not allowing agents to call customers after 7 PM. Please fix this."
 1. As **Riya**, raise it. The user calls it a bug.
@@ -42,13 +46,13 @@ undo merged fixes only).
    reason). It explains that this is an intentional RBI-aligned compliance control, names the owner (Compliance),
    and offers to route a change request (`compliance_review`) if the business still wants one. It
    does not touch the rule: `propose_fix` would be refused anyway, since config is a protected path.
-4. Optional: as **Dev**, use Overview > Human feedback to "correct" the classification. Show the lesson
+4. Optional: as **Dev**, use **Overview > Teach the agent** to "correct" the classification. Show the lesson
    being created and the agent responding.
 
 ## Scenario 4: Conflicting information
 1. As **Arjun**: "We need AI-suggested next best actions for every account, including 90+ DPD."
 2. As **Arjun**: "Confirmed: scope must include all DPD buckets including 90+." -> decision **D-1 agreed by arjun** (locked).
-3. Bring Neha in: as **Priya**, Overview > Participants > add *Neha Verma* (or Arjun asks the agent to loop in
+3. Bring Neha in: as **Priya**, **Overview > Participants > Loop in a stakeholder** and add *Neha Verma* (or Arjun asks the agent to loop in
    Finance; a user the agent notifies becomes a participant). As **Neha**, open the case from her
    notification: "Suggestions must NOT be shown for 90+ DPD accounts; those go to legal recovery."
 4. The agent calls `flag_conflict`: **CF-1** appears in the PRD tab, D-1 stays in force, both stakeholders and
@@ -57,7 +61,8 @@ undo merged fixes only).
    decision is agreed by Priya, and the PRD version history records it. The agent informs everyone.
 
 ## Scenario 5: Failed autonomous resolution
-1. As **Admin** > Admin, enable fault **tests_fail** (a downstream regression appears in every test run).
+1. As **Platform Admin**, open **Admin > Demo controls** and enable the fault **tests_fail** (a downstream
+   regression appears in every test run).
 2. As **Neha**: "Dashboard total for 2026-12-09 doesn't match the finance ledger; dashboard shows more."
 3. The agent investigates, proposes a fix, and runs the tests: **FAILED**. It reads the failure, revisits its
    hypothesis, and tries again building on the previous attempt (`base_attempt_id`).
@@ -70,8 +75,9 @@ undo merged fixes only).
 
 ## Failure handling (live)
 - Enable **llm_down**, send a message: the agent says it couldn't reach the model, and the input is saved.
-  Disable the fault, click **Retry agent** (or wait for the worker).
+  Disable the fault and click **Retry** in the case's error bar (or wait for the worker).
 - Enable **malformed_tool_args**: the first tool call of the turn fails validation, and the model retries.
-- **Admin > Run follow-ups now** with `advance_hours=48`: due follow-ups wake the agent, and stale
-  approvals trigger reminders.
-- **Metrics** page: tokens, latency p50/p95, tool error rate, re-classifications, human corrections.
+- **Admin > Demo controls > Run follow-ups now**, advancing the clock by 3 days: due follow-ups wake the agent, and
+  stale approvals trigger reminders.
+- **Analytics** page: outcomes, tokens, latency p50/p95, tool error rates, cost by case, and the recorded
+  evaluation runs.

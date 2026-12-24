@@ -20,7 +20,7 @@ because the reasoning matters as much as the result.
 ### D3. LLM provider: free, OpenAI-compatible adapter, no framework
 - **Considered:** paid frontier model via vendor SDK; LangChain/LangGraph; a thin adapter over the OpenAI-compatible `/chat/completions` protocol.
 - **Chosen:** thin adapter (~150 lines) usable with Gemini (default), Groq, Ollama or any compatible endpoint.
-- **Why:** zero cost requirement; one protocol covers three free options; frameworks add abstraction that makes live modification and debugging harder ("we are interested in how you solve the problem, not how many frameworks you use"). Provider extras (Gemini thought signatures) are passed back verbatim.
+- **Why:** it must stay free to run; one protocol covers three free options; frameworks add abstraction that makes live modification and debugging harder, and the interesting part is the control flow, not the plumbing. Provider extras (Gemini thought signatures) are passed back verbatim.
 - **Trade-off:** free tiers are rate-limited (slow turns) and weaker at long tool chains than frontier models. Swapping to a paid model is a config change.
 
 ### D4. Guardrails in code, explanation in the prompt
@@ -39,6 +39,7 @@ because the reasoning matters as much as the result.
 ### D7. Retrieval: TF-IDF, not embeddings
 - **Why:** free, no extra service, deterministic, explainable scores; the corpus is small. The interface (`knowledge.search`) is what the agent uses, so embeddings can replace it without touching the agent.
 - **Trade-off:** misses paraphrases with no word overlap. Noted in limitations.
+- **Later revised:** see D18 (BM25 plus optional embeddings, fused by rank).
 
 ### D8. Conflicting stakeholder input: locked decisions + PM arbitration
 - **Considered:** last-writer-wins PRD; agent decides; humans arbitrate.
@@ -102,7 +103,34 @@ because the reasoning matters as much as the result.
 - **Default model `gemini-flash-lite-latest`.** It is about 30x faster than `gemini-flash-latest` on the free tier
   and has its own quota. `gemini-3.5-flash` is better on hard bugs but is capped at about 20 requests/day.
 
+### D16. Web app: React + TypeScript instead of the single-file UI
+- **Considered:** (a) keep extending the vanilla-JS page; (b) server-rendered templates with htmx; (c) a React + TypeScript single-page app built with Vite and served by the same FastAPI process.
+- **Chosen:** (c), with Tailwind CSS and Radix primitives (the shadcn/ui approach: own the components, no heavy UI kit).
+- **Why:** the original page had grown to one large script with hand-written DOM updates. A three-panel resizable workspace, diff viewer, kanban, charts and a command palette would multiply that. Typed API shapes (`frontend/src/lib/types.ts`) catch contract drift at build time. TanStack Query gives one cache that the event stream can invalidate precisely. One process still serves everything, so deployment is unchanged apart from a Node build stage.
+- **Trade-off:** a Node toolchain for contributors and a bigger download than the old page. Pages are code-split, so charting code loads only where charts are drawn.
+
+### D17. Live updates: server-sent events carrying change notices, not data
+- **Considered:** (a) keep polling every 2.5 s; (b) WebSockets pushing full objects; (c) SSE pushing only `{kind, case_id}`, after which the client re-fetches through the normal endpoints.
+- **Chosen:** (c). `db.audit`, `add_message`, `update_case` and `notify` publish to an in-process bus (`resolver/events.py`). `/api/events` filters events by what the user may see, batches them for 150 ms, sends heartbeats, and sends `resync` if a client falls behind.
+- **Why:** SSE is one-way, works through proxies and needs no extra dependency. Sending only notices means the stream cannot leak data: every byte of case data still goes through a permission-checked endpoint. Polling was wasteful while idle and slow while the agent worked.
+- **Trade-off:** in-process only; several replicas would need a shared channel such as Postgres LISTEN/NOTIFY or Redis. The client falls back to polling every 20 s when the stream is down.
+
+### D18. Retrieval revisited: BM25 plus optional embeddings, fused by rank
+- **Considered:** (a) keep TF-IDF; (b) replace it with a vector database; (c) BM25 for keywords plus optional embeddings from the same OpenAI-compatible provider, combined with reciprocal rank fusion (k = 60).
+- **Chosen:** (c). Embeddings are off by default (`EMBEDDINGS_ENABLED`), cached in SQLite by content hash, and any failure falls back to keywords with a cooldown. Results expose their signals (keyword rank, BM25, semantic rank and similarity, matched terms), and the Knowledge page shows them.
+- **Why:** RRF needs no score calibration between methods, so turning embeddings on cannot break keyword ranking. TF-IDF cosine is still reported as `score`, because the lesson threshold in the case file was tuned on it. A vector database would be an extra service for a corpus of a few dozen documents.
+- **Trade-off:** semantic search uses extra free-tier quota, so it stays opt-in. It is tested with a deterministic fake embedder, not against the live endpoint.
+
+### D19. API split into routers, strict identity header, scoped analytics
+- `resolver/main.py` had become a single file of every endpoint. It is now `resolver/api/{cases,hitl,insights,knowledge_api,admin,stream}.py` plus shared schemas. A missing or unknown `X-User-Id` now returns 401 instead of silently acting as a default user. Analytics and metrics are computed only over the cases the caller may see, so a requester's numbers cannot reveal other cases. Every response carries a request id and basic security headers.
+
+### D20. More rules moved from the prompt into code
+- **Confidence before code:** `propose_fix` refuses when the bug classification is below `MIN_FIX_CONFIDENCE` (0.6), so the agent has to gather more evidence first.
+- **Follow-ups:** at most 5 pending per case, at most 14 days ahead, and identical reasons are merged. Free-tier runs had produced follow-up spam.
+- **Loop detection:** tool arguments are compared in canonical form, so reordered JSON keys no longer evade the repeated-call check.
+- **Quiet worker:** the follow-up sweep writes an audit entry only when it did something, which stopped hundreds of empty audit rows.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
-- Streaming responses, websockets: polling is enough for the demo.
-- Embeddings/vector DB, Postgres, multi-instance deployment: see limitations.
+- Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.
+- A vector database, Postgres, multi-instance deployment: see limitations.

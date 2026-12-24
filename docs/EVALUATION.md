@@ -5,7 +5,7 @@ Four layers, from cheapest and most deterministic to most realistic.
 ## 1. Platform tests (offline, scripted LLM): `python -m pytest tests`
 
 A `FakeLLM` replays scripted tool calls, so we test everything *around* the model without cost or
-flakiness (35 tests):
+flakiness (60 tests):
 
 - every code guard: read-only SQL, path sandboxing, protected config, fixes only for bugs, edit validation,
   attempt budget, PR only after passing tests, locked decisions, conflict blocks approval, tickets need an
@@ -17,6 +17,15 @@ flakiness (35 tests):
 - learning: a human classification correction becomes a lesson that appears in similar future cases
 - the provider adapter (mocked HTTP): tool-call parsing, Gemini thought-signature passthrough, 429 retry
 - the eval grader itself: it passes good behaviour and **fails** an agent that "fixes" the compliance rule
+- the platform API: a missing or unknown user is rejected, requesters see only their own cases and tickets, analytics are
+  scoped to visible cases, admin-only actions are refused for other roles, request bodies are validated, and security
+  headers are set; report and PRD-version exports; parsing of recorded eval runs; the web app's SPA fallback never
+  shadows `/api`
+- realtime: events published from worker threads reach subscribers, database writes publish change notices, the
+  stream drops events for cases a user cannot see, and an unknown user gets 401 before streaming starts
+- retrieval and guards: reciprocal rank fusion, ranking signals, semantic recall of a paraphrase with a deterministic
+  fake embedder (with caching, and fallback when the embedder fails), duplicate signals, the minimum-confidence guard on
+  fixes, canonical-argument loop detection, follow-up dedupe and caps, and a quiet follow-up worker
 
 ## 2. Scenario evals with the real model: `python -m evals.run_evals`
 
@@ -103,5 +112,6 @@ shows exactly what the model saw.
 | Wrong "resolved" | resolve guard (no open work) | requester replies "still broken" -> agent reopens and re-investigates |
 | Overwriting a requirement | impossible: agreed decisions are immutable | conflict record -> PM arbitration |
 | Hallucinated / malformed tool call | validation errors returned to the model | it retries; repeated identical calls are cut off |
-| Model unavailable | input preserved, user informed | automatic retry by the follow-up worker or the "Retry agent" button |
-| Wrong reply text | flagged by any user ("Mark last agent reply as wrong") | stored as a lesson; agent responds to the correction |
+| Model unavailable | input preserved, user informed | automatic retry by the follow-up worker or the **Retry** button on the case |
+| Low-confidence bug call | `propose_fix` refuses below `MIN_FIX_CONFIDENCE` (0.6) | agent gathers more evidence or asks, then re-classifies |
+| Wrong reply text | flagged by any user (**Teach the agent > Mark the last reply as wrong**) | stored as a lesson; agent responds to the correction |

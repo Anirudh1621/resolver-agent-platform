@@ -6,7 +6,7 @@ import { CodeBlock } from "@/components/Code";
 import { Segmented } from "@/components/ui/controls";
 import { Tooltip } from "@/components/ui/overlay";
 import { Badge, EmptyState, type Tone } from "@/components/ui/primitives";
-import { absoluteTime, clockTime, compact, duration, humanize, ms, relativeTime, STATUS_LABEL, TRIGGER_LABEL, usd } from "@/lib/format";
+import { absoluteTime, clockTime, compact, duration, humanize, ms, plural, relativeTime, STATUS_LABEL, TRIGGER_LABEL, usd } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { AuditEntry, CaseDetail, Turn } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -114,7 +114,7 @@ function TurnCard({ turn, events, defaultOpen }: { turn: Turn; events: AuditEntr
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
             <span className="flex items-center gap-1"><Clock3 className="size-3" />{clockTime(turn.started_at)}</span>
             <span className="flex items-center gap-1"><Timer className="size-3" />{duration(turn.duration_s)}</span>
-            <span className="flex items-center gap-1"><Wrench className="size-3" />{turn.tool_calls} tools{turn.tool_errors ? ` · ${turn.tool_errors} errors` : ""}</span>
+            <span className="flex items-center gap-1"><Wrench className="size-3" />{plural(turn.tool_calls, "tool")}{turn.tool_errors ? ` · ${plural(turn.tool_errors, "error")}` : ""}</span>
             <span className="flex items-center gap-1"><Cpu className="size-3" />{turn.llm_calls} model calls{turn.llm_errors ? ` · ${turn.llm_errors} failed` : ""}</span>
             <Tooltip content={`${turn.prompt_tokens.toLocaleString()} prompt / ${turn.completion_tokens.toLocaleString()} completion tokens`}>
               <span className="flex items-center gap-1"><Coins className="size-3" />{compact(turn.prompt_tokens + turn.completion_tokens)} tokens · {usd(turn.cost_usd)}</span>

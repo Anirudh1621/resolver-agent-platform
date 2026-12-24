@@ -16,16 +16,19 @@
   --border-strong: #d4d4d9;
   --fg: #0c0c10;
   --fg-muted: #52525c;
-  --fg-subtle: #8b8b96;
-  --accent: #4f4fe8;
+  --fg-subtle: #6b6b75; /* >= 4.5:1 on --surface, --bg and --surface-2 */
+  /* Status hues are dark enough for 4.5:1 as text on their own 12-15% tint (chips) and under white text (buttons). */
+  --accent: #4646e7;
   --accent-fg: #ffffff;
   --accent-soft: #ececfe;
-  --success: #15803d;
-  --warning: #b45309;
-  --danger: #c2261d;
-  --info: #0369a1;
-  --violet: #7c3aed;
-  --ring: #4f4fe8;
+  --success: #126e35;
+  --success-fg: #ffffff;
+  --warning: #9c4808;
+  --danger: #b5231b;
+  --danger-fg: #ffffff;
+  --info: #036499;
+  --violet: #712aec;
+  --ring: #4646e7;
   --shadow: 0 1px 2px rgb(16 16 24 / 0.04), 0 1px 1px rgb(16 16 24 / 0.03);
   --shadow-lg: 0 12px 32px -8px rgb(16 16 24 / 0.16), 0 2px 6px rgb(16 16 24 / 0.06);
   --chart-1: #4f4fe8;
@@ -46,16 +49,19 @@
   --border-strong: #2f2f37;
   --fg: #ededf0;
   --fg-muted: #a1a1ab;
-  --fg-subtle: #6c6c77;
-  --accent: #7b7bff;
+  --fg-subtle: #858590; /* >= 4.5:1 on --surface, --surface-2 and --surface-3 */
+  /* Bright hues on dark surfaces: text on a solid status fill is dark, not white. */
+  --accent: #8585ff;
   --accent-fg: #0b0b12;
   --accent-soft: #1a1a33;
   --success: #3fb96f;
+  --success-fg: #0b0b12;
   --warning: #e0a537;
-  --danger: #f0605a;
+  --danger: #f0625c;
+  --danger-fg: #0b0b12;
   --info: #4fb0e6;
   --violet: #a78bfa;
-  --ring: #7b7bff;
+  --ring: #8585ff;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
   --chart-1: #7b7bff;
@@ -87,8 +93,10 @@
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
   --color-success: var(--success);
+  --color-success-fg: var(--success-fg);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
+  --color-danger-fg: var(--danger-fg);
   --color-info: var(--info);
   --color-violet: var(--violet);
   --color-ring: var(--ring);

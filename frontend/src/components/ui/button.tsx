@@ -15,9 +15,9 @@ const buttonVariants = cva(
         secondary: "bg-surface border border-border text-fg shadow-soft hover:bg-surface-2 hover:border-border-strong",
         ghost: "text-fg-muted hover:text-fg hover:bg-surface-2",
         outline: "border border-border text-fg hover:bg-surface-2",
-        danger: "bg-danger text-white shadow-soft hover:brightness-110",
+        danger: "bg-danger text-danger-fg shadow-soft hover:brightness-110",
         "danger-ghost": "text-danger hover:bg-danger/10",
-        success: "bg-success text-white shadow-soft hover:brightness-110",
+        success: "bg-success text-success-fg shadow-soft hover:brightness-110",
       },
       size: {
         sm: "h-7 px-2.5 text-[12.5px]",

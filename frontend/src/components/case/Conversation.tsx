@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
 import { Avatar, Badge, Kbd, Spinner } from "@/components/ui/primitives";
 import { api } from "@/lib/api";
-import { absoluteTime, clockTime, relativeTime, ROLE_LABEL } from "@/lib/format";
+import { absoluteTime, clockTime, eventText, relativeTime, ROLE_LABEL } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { CaseDetail, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,7 +43,7 @@ function EventRow({ m }: { m: Message }) {
       <span className={cn("mt-[3px] flex size-5 shrink-0 items-center justify-center", tone)}><Icon className="size-3.5" /></span>
       <button type="button" disabled={!long} onClick={() => setOpen(!open)}
         className={cn("min-w-0 flex-1 text-left text-[12.5px] leading-relaxed text-fg-muted", !open && long && "line-clamp-2", long && "cursor-pointer")}>
-        {m.content}
+        {eventText(m.content)}
       </button>
       <Tooltip content={absoluteTime(m.created_at)}>
         <span className="mt-[3px] shrink-0 text-[11px] tabular-nums text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100">{clockTime(m.created_at)}</span>
@@ -183,7 +183,7 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
   });
   const retry = useMutation({
     mutationFn: () => api.retry(c.id),
-    onSuccess: () => toast.success("Retrying the agent turn"),
+    onSuccess: (r) => (r.queued ? toast.success("Retrying the agent turn") : toast(r.detail ?? "Resolver is already working on this case")),
     onError: (e: Error) => toast.error("Retry failed", { description: e.message }),
   });
 
@@ -221,7 +221,11 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
           <div className="min-w-0 flex-1">
             <p className="font-medium text-fg">The last agent turn did not finish</p>
             <p className="line-clamp-2 text-fg-muted">{c.last_error}</p>
-            <p className="mt-0.5 text-fg-subtle">Your input is saved. Resolver retries automatically, or retry now.</p>
+            <p className="mt-0.5 text-fg-subtle">
+              {c.next_retry_at
+                ? <>Your input is saved. Resolver retries automatically {new Date(c.next_retry_at).getTime() > Date.now() ? relativeTime(c.next_retry_at) : "shortly"}, or retry now.</>
+                : <>Your input is saved. Automatic retries are paused because this needs a fix first (for example the API key or model); retry once it is fixed.</>}
+            </p>
           </div>
           <Button size="sm" variant="secondary" loading={retry.isPending} onClick={() => retry.mutate()}><RotateCw /> Retry</Button>
         </div>

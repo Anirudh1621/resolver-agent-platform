@@ -14,13 +14,17 @@ import { Input, Label } from "@/components/ui/input";
 import { Dialog, DialogContent, Tooltip } from "@/components/ui/overlay";
 import { Badge, Card, CardHeader, EmptyState, Skeleton, Stat } from "@/components/ui/primitives";
 import { api } from "@/lib/api";
-import { absoluteTime, compact, duration, humanize, ms, relativeTime, ROLE_LABEL } from "@/lib/format";
+import { absoluteTime, compact, duration, humanize, logTime, ms, relativeTime, ROLE_LABEL } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { AuditEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const RISK_TONE = { read: "neutral", case_write: "info", sandbox_write: "violet", external_write: "warning" } as const;
+
+function LoadError({ error }: { error: Error }) {
+  return <EmptyState icon={<Lock />} title="Could not load this section" description={error.message} />;
+}
 
 function NoPermission({ what }: { what: string }) {
   return <EmptyState icon={<Lock />} title="Admin only" description={`${what} requires the administrator role. Switch persona to Platform Admin from the account menu.`} />;
@@ -30,6 +34,7 @@ function NoPermission({ what }: { what: string }) {
 
 function SystemTab() {
   const sys = useQuery({ queryKey: ["system"], queryFn: api.system, refetchInterval: 15_000 });
+  if (sys.error) return <LoadError error={sys.error} />;
   if (!sys.data) return <div className="grid gap-3 sm:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-lg" />)}</div>;
   const s = sys.data;
   return (
@@ -37,8 +42,9 @@ function SystemTab() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Uptime" value={duration(s.uptime_s)} icon={<Server />} hint={`Python ${s.python}`} />
         <Stat label="Database" value={`${(s.db_bytes / 1_048_576).toFixed(1)} MB`} icon={<Database />} hint={`SQLite, ${compact(s.tables.audit_log)} audit rows`} />
-        <Stat label="Background worker" value={s.worker_running ? "Running" : "Stopped"} tone={s.worker_running ? "success" : "warning"} icon={<AlarmClock />}
-          hint={`follow-ups every ${s.followup_interval_s}s`} />
+        <Stat label="Background worker" value={s.worker_running ? "Running" : s.worker_enabled === false ? "Off" : "Stopped"}
+          tone={s.worker_running ? "success" : s.worker_enabled === false ? undefined : "warning"} icon={<AlarmClock />}
+          hint={s.worker_enabled === false ? "BACKGROUND_WORKERS=false: no automatic follow-ups or retries" : `follow-ups every ${s.followup_interval_s}s`} />
         <Stat label="Live clients" value={s.live_clients} icon={<Zap />} hint="open real-time streams" />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
@@ -199,7 +205,7 @@ function RolesTab() {
                 <Badge tone={RISK_TONE[t.risk as keyof typeof RISK_TONE] ?? "neutral"}>{t.risk.replace("_", " ")}</Badge>
                 {!t.enabled && <Badge tone="danger">disabled</Badge>}
               </div>
-              <p className="mt-1 line-clamp-2 text-[12px] text-fg-muted">{t.description}</p>
+              <p className="mt-1 text-[12px] text-fg-muted">{t.description}</p>
             </div>
           ))}
         </div>
@@ -246,7 +252,7 @@ function AuditTab() {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.id} onClick={() => setOpen(a)} className={cn("cursor-pointer border-b border-border/60 hover:bg-surface-2/60", !a.ok && "bg-danger/[0.04]")}>
-                  <td className="whitespace-nowrap px-4 py-1.5 tabular-nums text-fg-muted" title={absoluteTime(a.ts)}>{relativeTime(a.ts)}</td>
+                  <td className="whitespace-nowrap px-4 py-1.5 tabular-nums text-fg-muted" title={relativeTime(a.ts)}>{logTime(a.ts)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5">{a.actor_type === "agent" ? <span className="text-accent">Resolver</span> : a.actor_type === "user" ? userName(a.actor_id) : <span className="text-fg-subtle">system</span>}</td>
                   <td className="px-2 py-1.5 font-mono text-[12px]">
                     <span className="flex items-center gap-1.5">{!a.ok && <ShieldAlert className="size-3.5 text-danger" />}{a.action}</span>
@@ -298,13 +304,16 @@ function DemoTab() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card className="lg:row-span-2">
-        <CardHeader icon={<ShieldAlert />} title="Fault injection" description="Break things on purpose and watch the agent degrade gracefully: retries, honest errors and escalation instead of guessing." />
+        <CardHeader icon={<ShieldAlert />} title="Fault injection" description="Break things on purpose and watch the agent degrade gracefully: retries, honest errors and escalation instead of guessing. Faults switch themselves off after a while, so a demo is never left broken." />
         <div className="divide-y divide-border border-t border-border">
           {faults.data?.map((f) => (
             <label key={f.name} className={cn("flex items-start gap-3 px-4 py-3", admin && "cursor-pointer")}>
               <div className="min-w-0 flex-1">
                 <p className="font-mono text-[12.5px] font-medium">{f.name}</p>
                 <p className="mt-0.5 text-[12px] text-fg-muted">{f.description}</p>
+                {f.enabled && f.expires_at && (
+                  <p className="mt-1 text-[11.5px] text-warning">Active · switches itself off {relativeTime(f.expires_at)}</p>
+                )}
               </div>
               <Switch checked={f.enabled} disabled={!admin || toggle.isPending} onCheckedChange={(v) => toggle.mutate({ name: f.name, enabled: v })} aria-label={f.name} />
             </label>
@@ -342,7 +351,20 @@ const ADMIN_TABS = ["system", "model", "roles", "audit", "demo"];
 
 export default function Admin() {
   useDocumentTitle("Admin");
+  const { can } = useSession();
   const [params, setParams] = useSearchParams();
+  if (!can("case.view_all")) {
+    // The server refuses these endpoints for this role; say so instead of showing loading placeholders.
+    return (
+      <>
+        <PageHeader title="Admin" />
+        <div className="flex-1 overflow-y-auto px-4 py-10">
+          <EmptyState icon={<Lock />} title="No access"
+            description="The admin area is for platform staff: product, engineering, compliance and administrators. Switch persona from the account menu to explore it." />
+        </div>
+      </>
+    );
+  }
   const tab = ADMIN_TABS.includes(params.get("tab") ?? "") ? params.get("tab")! : "system";
   return (
     <>

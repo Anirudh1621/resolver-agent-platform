@@ -12,8 +12,12 @@ interface ChangeEvent {
 /**
  * One EventSource per signed-in user. The server sends "what changed" (never data); we invalidate exactly the
  * queries that depend on it and React Query re-fetches the ones on screen. Bursts are coalesced (one tool call
- * writes several rows). If the stream drops, the browser reconnects; meanwhile a slow fallback poll keeps the
- * UI correct.
+ * writes several rows).
+ *
+ * Reconnection: the browser retries a dropped stream by itself, but gives up for good after an HTTP error (for
+ * example a 502 from the proxy while the server restarts), so we reconnect ourselves with back-off. After any
+ * reconnect we refresh everything once, because changes made while we were away were never announced. While the
+ * stream is down, a slow poll keeps the screen roughly current.
  */
 export function RealtimeProvider({ userId, children }: { userId: string | null; children: ReactNode }) {
   const qc = useQueryClient();
@@ -25,12 +29,18 @@ export function RealtimeProvider({ userId, children }: { userId: string | null; 
 
   useEffect(() => {
     if (!userId) return;
+    let es: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+    let attempts = 0;
+    let connectedBefore = false;
+    let disposed = false;
+
     const flush = () => {
       timer.current = null;
       const p = pending.current;
       p.cases.forEach((id) => qc.invalidateQueries({ queryKey: ["case", id] }));
       if (p.cases.size || p.global) {
-        for (const key of ["cases", "overview", "approvals", "tickets", "conflicts", "analytics", "metrics", "audit", "system"]) {
+        for (const key of ["cases", "overview", "approvals", "approval-history", "tickets", "conflicts", "analytics", "metrics", "audit", "system"]) {
           qc.invalidateQueries({ queryKey: [key] });
         }
       }
@@ -41,29 +51,50 @@ export function RealtimeProvider({ userId, children }: { userId: string | null; 
       if (timer.current == null) timer.current = window.setTimeout(flush, 200);
     };
 
-    const es = new EventSource(`/api/events?user=${encodeURIComponent(userId)}`);
-    es.addEventListener("ready", () => setStatus("live"));
-    es.addEventListener("change", (e) => {
-      const { events } = JSON.parse((e as MessageEvent).data) as { events: ChangeEvent[] };
-      for (const ev of events) {
-        if (ev.kind === "notification") pending.current.notifications = true;
-        if (ev.case_id != null) pending.current.cases.add(ev.case_id);
-        else pending.current.global = true;
-      }
-      schedule();
-    });
-    es.addEventListener("resync", () => {
-      qc.invalidateQueries();
-    });
-    es.onerror = () => setStatus(es.readyState === EventSource.CLOSED ? "offline" : "connecting");
+    const connect = () => {
+      const source = new EventSource(`/api/events?user=${encodeURIComponent(userId)}`);
+      es = source;
+      source.addEventListener("ready", () => {
+        setStatus("live");
+        attempts = 0;
+        if (connectedBefore) qc.invalidateQueries(); // catch up on what happened while disconnected
+        connectedBefore = true;
+      });
+      source.addEventListener("change", (e) => {
+        const { events } = JSON.parse((e as MessageEvent).data) as { events: ChangeEvent[] };
+        for (const ev of events) {
+          if (ev.kind === "notification") pending.current.notifications = true;
+          if (ev.case_id != null) pending.current.cases.add(ev.case_id);
+          else pending.current.global = true;
+        }
+        schedule();
+      });
+      source.addEventListener("resync", () => {
+        qc.invalidateQueries();
+      });
+      source.onerror = () => {
+        if (source.readyState !== EventSource.CLOSED) {
+          setStatus("connecting"); // the browser is already retrying
+          return;
+        }
+        setStatus("offline");
+        source.close();
+        const delay = Math.min(30_000, 1_000 * 2 ** attempts++);
+        reconnectTimer = window.setTimeout(() => {
+          if (!disposed) connect();
+        }, delay);
+      };
+    };
+    connect();
 
-    // Fallback: if the stream is down (proxy without streaming support, laptop asleep), refresh every 20 s.
     const poll = window.setInterval(() => {
-      if (es.readyState !== EventSource.OPEN) qc.invalidateQueries();
+      if (es?.readyState !== EventSource.OPEN) qc.invalidateQueries();
     }, 20_000);
     return () => {
-      es.close();
+      disposed = true;
+      es?.close();
       window.clearInterval(poll);
+      if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       if (timer.current != null) window.clearTimeout(timer.current);
     };
   }, [userId, qc]);

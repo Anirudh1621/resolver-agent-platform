@@ -70,6 +70,9 @@ export interface CaseRecord {
   pending_retry: number;
   needs_human: number;
   last_error: string | null;
+  /** When the next automatic retry of a failed turn is due; null when retries are paused (configuration error). */
+  next_retry_at?: string | null;
+  retry_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -366,6 +369,7 @@ export interface Overview {
     needs_human: number;
     faults: string[];
     worker_running: boolean;
+    worker_enabled?: boolean;
     live_clients: number;
     autofix_enabled: boolean;
   };
@@ -437,6 +441,7 @@ export interface SystemInfo {
   db_bytes: number;
   tables: Record<string, number>;
   worker_running: boolean;
+  worker_enabled?: boolean;
   followup_interval_s: number;
   live_clients: number;
   agent: Record<string, number | boolean>;
@@ -456,6 +461,8 @@ export interface Fault {
   name: string;
   description: string;
   enabled: boolean;
+  /** Faults switch themselves off; null when disabled or when auto-off is turned off. */
+  expires_at?: string | null;
 }
 
 export interface Health {

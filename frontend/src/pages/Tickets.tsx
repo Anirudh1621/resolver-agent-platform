@@ -38,7 +38,7 @@ function TicketCard({ t, canMove, onDragStart }: { t: Ticket; canMove: boolean; 
             </Link>
             <span className="shrink-0 text-[11px] text-fg-subtle">{relativeTime(t.updated_at)}</span>
           </div>
-          <div className="mt-2 sm:hidden"><TicketStatusControl ticket={t} disabled={!canMove} /></div>
+          <div className="mt-2"><TicketStatusControl ticket={t} disabled={!canMove} /></div>
         </div>
       </div>
     </article>

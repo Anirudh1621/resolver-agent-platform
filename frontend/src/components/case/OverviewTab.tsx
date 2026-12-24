@@ -78,7 +78,7 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
               <span className="text-[12px] text-fg-subtle">by {cls.by === "agent" ? "Resolver" : userName(cls.by)} · {relativeTime(cls.at)}</span>
             </div>
             <div className="mt-3 flex items-center gap-2.5">
-              <Meter value={conf} tone={confTone} className="flex-1" />
+              <Meter value={conf} tone={confTone} className="flex-1" label="Classification confidence" />
               <span className="w-10 text-right text-[12px] font-medium tabular-nums text-fg">{pct(conf)}</span>
             </div>
             {conf < 0.6 && cls.category !== "unclear" && (

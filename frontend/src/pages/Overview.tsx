@@ -5,7 +5,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link } from "react-router";
-import { TrendChart } from "@/components/charts";
+import { Legend, TrendChart } from "@/components/charts";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { useShell } from "@/components/layout/shell-context";
 import { CategoryBadge, StatusBadge } from "@/components/StatusBadge";
@@ -142,6 +142,9 @@ export default function Overview() {
                 <CardHeader title="Agent activity" icon={<Activity />}
                   description={o ? `Model and tool calls per ${o.bucket}, from the recorded logs` : undefined}
                   actions={<Button asChild variant="ghost" size="sm"><Link to="/analytics">Analytics <ArrowUpRight /></Link></Button>} />
+                {o && o.series.length > 0 && (
+                  <div className="px-4 pb-1"><Legend items={[{ label: "Model calls", color: "var(--chart-1)" }, { label: "Tool calls", color: "var(--chart-2)" }]} /></div>
+                )}
                 <div className="px-2 pb-3">
                   {!o ? <Skeleton className="mx-2 h-[200px]" /> : o.series.length ? (
                     <TrendChart data={o.series} xFormat={(t) => bucketLabel(t, o.bucket)}
@@ -224,7 +227,9 @@ export default function Overview() {
                       <HealthRow label="Error rate (last 50 calls)">{pct(o.health.recent_error_rate, 1)}</HealthRow>
                       <HealthRow label="Latency p50 / p95">{ms(o.llm_summary.latency_ms_p50)} / {ms(o.llm_summary.latency_ms_p95)}</HealthRow>
                       <HealthRow label="Working now">{o.health.busy_cases} case{o.health.busy_cases === 1 ? "" : "s"}</HealthRow>
-                      <HealthRow label="Follow-up worker" ok={o.health.worker_running}>{o.health.worker_running ? "Running" : "Stopped"}</HealthRow>
+                      <HealthRow label="Follow-up worker" ok={o.health.worker_enabled === false ? null : o.health.worker_running}>
+                        {o.health.worker_running ? "Running" : o.health.worker_enabled === false ? "Off (by configuration)" : "Stopped"}
+                      </HealthRow>
                       <HealthRow label="Live updates" ok={live === "live"}>{live === "live" ? "Streaming" : humanize(live)}</HealthRow>
                       <HealthRow label="Tokens processed">{compact(o.llm_summary.prompt_tokens + o.llm_summary.completion_tokens)}</HealthRow>
                       {o.health.faults.length > 0 && (

@@ -12,7 +12,7 @@ import type { CaseSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Scope = "open" | "waiting" | "done" | "all";
-const WAITING = ["awaiting_review", "awaiting_approval", "awaiting_validation"];
+const WAITING = ["awaiting_review", "awaiting_approval", "awaiting_validation", "escalated"];
 const DONE = ["resolved", "closed", "duplicate"];
 const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
 

@@ -128,7 +128,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button className={cn("flex w-full items-center gap-2.5 rounded-md p-1.5 text-left hover:bg-surface-2 outline-none",
-              collapsed && !mobile && "justify-center")} aria-label="Account menu">
+              collapsed && !mobile && "justify-center")}>
+              <span className="sr-only">Account menu: </span>
               <span className="relative">
                 <Avatar name={me?.name} id={me?.id} size={28} />
                 <span className={cn("absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-bg-subtle",

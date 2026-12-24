@@ -20,7 +20,11 @@ export function testSummary(output: string) {
   return { passed: n("passed"), failed: n("failed"), errors: n("error"), line: line.replace(/=+/g, "").trim(), failing };
 }
 
-function Attempt({ a, isLatest }: { a: FixAttempt; isLatest: boolean }) {
+// "closed" = the case was closed while the pull request was still open (never merged).
+const PR_TONE: Record<string, "violet" | "danger" | "success" | "neutral"> = { merged: "violet", rejected: "danger", open: "success", closed: "neutral" };
+const PR_TONE_CLASS: Record<string, string> = { merged: "text-violet", rejected: "text-danger", open: "text-success", closed: "text-fg-subtle" };
+
+function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; baseNo?: number }) {
   const [view, setView] = useState<"diff" | "tests">("diff");
   const t = testSummary(a.test_output || "");
   return (
@@ -29,7 +33,7 @@ function Attempt({ a, isLatest }: { a: FixAttempt; isLatest: boolean }) {
         <GitBranch className="size-4 text-fg-subtle" />
         <span className="text-[13px] font-semibold">Attempt {a.attempt_no}</span>
         <Badge tone={TEST_TONE[a.test_status]} dot>Tests {a.test_status.replace("_", " ")}</Badge>
-        {a.base_attempt_id && <Badge>builds on attempt #{a.base_attempt_id}</Badge>}
+        {a.base_attempt_id && <Badge>builds on attempt {baseNo ?? "?"}</Badge>}
         <span className="ml-auto text-[11.5px] text-fg-subtle">{relativeTime(a.created_at)} · isolated workspace</span>
       </div>
       <div className="space-y-2 px-3.5 py-3 text-[12.5px]">
@@ -102,18 +106,18 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
 
       {detail.pull_requests.map((p) => {
         const ap = detail.approvals.find((x) => x.subject_ref === `PR-${p.id}`);
-        const Icon = p.status === "merged" ? GitMerge : p.status === "rejected" ? GitPullRequestClosed : GitPullRequest;
+        const Icon = p.status === "merged" ? GitMerge : p.status === "open" ? GitPullRequest : GitPullRequestClosed;
         return (
           <section key={p.id}>
             <SectionLabel>Pull request</SectionLabel>
             <Card className="overflow-hidden">
               <div className="border-b border-border px-3.5 py-3">
                 <div className="flex items-start gap-2">
-                  <Icon className={cn("mt-0.5 size-4 shrink-0", p.status === "merged" ? "text-violet" : p.status === "rejected" ? "text-danger" : "text-success")} />
+                  <Icon className={cn("mt-0.5 size-4 shrink-0", PR_TONE_CLASS[p.status] ?? "text-fg-subtle")} />
                   <span className="min-w-0 text-[13.5px] font-semibold leading-snug">PR-{p.id} {p.title}</span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
-                  <Badge tone={p.status === "merged" ? "violet" : p.status === "rejected" ? "danger" : "success"} dot className="capitalize">{p.status}</Badge>
+                  <Badge tone={PR_TONE[p.status] ?? "neutral"} dot className="capitalize">{p.status}</Badge>
                   <span className="text-[11.5px] text-fg-subtle">from attempt {detail.attempts.find((a) => a.id === p.attempt_id)?.attempt_no ?? "?"} · opened {relativeTime(p.created_at)} by Resolver</span>
                 </div>
               </div>
@@ -132,7 +136,8 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
 
       <section>
         <SectionLabel>Fix attempts · newest first</SectionLabel>
-        <div className="space-y-3">{attempts.map((a, i) => <Attempt key={a.id} a={a} isLatest={i === 0} />)}</div>
+        <div className="space-y-3">{attempts.map((a, i) => <Attempt key={a.id} a={a} isLatest={i === 0}
+          baseNo={attempts.find((x) => x.id === a.base_attempt_id)?.attempt_no} />)}</div>
       </section>
     </div>
   );

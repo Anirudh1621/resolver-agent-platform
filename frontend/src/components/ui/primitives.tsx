@@ -101,10 +101,12 @@ export function Avatar({ name, id, size = 24, className }: { name?: string; id?:
   );
 }
 
-export function Meter({ value, tone = "accent", className }: { value: number; tone?: Tone; className?: string }) {
+export function Meter({ value, tone = "accent", className, label }: { value: number; tone?: Tone; className?: string; label?: string }) {
+  const a11y = label
+    ? { role: "meter", "aria-label": label, "aria-valuenow": Math.round(value * 100), "aria-valuemin": 0, "aria-valuemax": 100 }
+    : { "aria-hidden": true };
   return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-surface-3", className)} role="meter"
-      aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
+    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-surface-3", className)} {...a11y}>
       <div className={cn("h-full rounded-full transition-[width] duration-500", dotClass[tone])}
         style={{ width: `${Math.max(2, Math.min(100, value * 100))}%` }} />
     </div>

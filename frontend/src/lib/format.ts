@@ -16,7 +16,8 @@ export function relativeTime(ts?: string | null, now = Date.now()): string {
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   if (s < 86400 * 7) return `${Math.round(s / 86400)}d ago`;
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function absoluteTime(ts?: string | null): string {
@@ -24,6 +25,17 @@ export function absoluteTime(ts?: string | null): string {
   if (!d) return "-";
   return d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
+
+/** Date and time for logs: seconds matter when reading an audit trail. */
+export function logTime(ts?: string | null): string {
+  const d = parseTs(ts);
+  if (!d) return "-";
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }),
+    hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+export const plural = (n: number, word: string, many = `${word}s`) => `${n.toLocaleString()} ${n === 1 ? word : many}`;
 
 export function clockTime(ts?: string | null): string {
   const d = parseTs(ts);
@@ -61,6 +73,14 @@ export function duration(s?: number | null): string {
 }
 
 export const usd = (v?: number | null) => (v == null ? "-" : v === 0 ? "$0.00" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
+
+/** Timeline events are written for the agent as well as people; tidy them for display (older rows included). */
+export function eventText(text: string): string {
+  return text
+    .replace(/^Status: ([a-z_]+) -> ([a-z_]+)\./, (_, a: string, b: string) => `Status: ${STATUS_LABEL[a] ?? a} → ${STATUS_LABEL[b] ?? b}.`)
+    .replace(/ Comment: -\./g, "")
+    .replace(/(?<!\.)\.\.(?!\.)/g, ".");
+}
 
 export const humanize = (s?: string | null) => (s ? s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "-");
 

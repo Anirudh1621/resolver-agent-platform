@@ -29,6 +29,7 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
       toast.success(`AP-${a.id} ${d}`, { description: d === "approved" ? "Resolver has been notified and continues the work." : "Resolver will revisit using your comment." });
       setComment("");
       qc.invalidateQueries({ queryKey: ["approvals"] });
+      qc.invalidateQueries({ queryKey: ["approval-history"] });
       qc.invalidateQueries({ queryKey: ["case", a.case_id] });
       qc.invalidateQueries({ queryKey: ["overview"] });
     },

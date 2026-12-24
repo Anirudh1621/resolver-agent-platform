@@ -78,7 +78,7 @@ function FileBlock({ file, defaultOpen }: { file: FileDiffData; defaultOpen: boo
         <span className="font-mono text-[11.5px] text-danger">-{file.removed}</span>
       </button>
       {open && (
-        <div className="max-h-[480px] overflow-auto">
+        <div className="max-h-[480px] overflow-auto" tabIndex={0} role="region" aria-label={`Diff of ${file.path}`}>
           <table className="w-full border-collapse font-mono text-[12px] leading-[1.55]">
             <tbody>
               {file.lines.map((l, i) => (

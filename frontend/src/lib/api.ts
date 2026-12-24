@@ -53,7 +53,7 @@ export const api = {
   createCase: (text: string) => post<{ id: number }>("/api/cases", { text }),
   sendMessage: (id: number, text: string) => post(`/api/cases/${id}/messages`, { text }),
   addParticipant: (id: number, userId: string) => post(`/api/cases/${id}/participants`, { text: userId }),
-  retry: (id: number) => post(`/api/cases/${id}/retry`),
+  retry: (id: number) => post<{ ok: boolean; queued: boolean; detail?: string }>(`/api/cases/${id}/retry`),
   feedback: (id: number, body: { target: string; verdict: string; correction?: string; comment?: string }) =>
     post(`/api/cases/${id}/feedback`, body),
   close: (id: number, text: string) => post(`/api/cases/${id}/close`, { text }),
@@ -63,6 +63,7 @@ export const api = {
   prdVersion: (id: number, v: number) => request<PrdVersion>(`/api/cases/${id}/prd/versions/${v}`),
 
   approvals: () => request<Approval[]>("/api/approvals"),
+  approvalHistory: () => request<Approval[]>("/api/approvals/history"),
   decide: (id: number, decision: "approved" | "rejected", comment: string) =>
     post(`/api/approvals/${id}/decide`, { decision, comment }),
   conflicts: () => request<Conflict[]>("/api/conflicts"),

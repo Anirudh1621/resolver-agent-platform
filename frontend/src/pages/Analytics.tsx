@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip } from "@/components/ui/overlay";
 import { Badge, Card, CardHeader, EmptyState, Meter, Skeleton, Stat } from "@/components/ui/primitives";
 import { api, downloadText } from "@/lib/api";
-import { CATEGORY_LABEL, compact, minutes, ms, pct, usd } from "@/lib/format";
+import { CATEGORY_LABEL, compact, minutes, ms, pct, plural, usd } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/hooks";
 import type { Analytics as AnalyticsData, EvalResults } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -46,6 +46,12 @@ function Evaluations({ data }: { data?: EvalResults }) {
   const [report, setReport] = useState<string | null>(null);
   if (!data) return <Skeleton className="h-64 rounded-lg" />;
   const s = data.summary;
+  const latest = data.runs[0];
+  const scenarios = new Set(data.runs.flatMap((r) => r.cases.map((c) => c.case))).size;
+  const runDate = (name: string) => {
+    const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(name);
+    return m ? new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00`).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : name;
+  };
   return (
     <Card>
       <CardHeader icon={<FlaskConical />} title="Scenario evaluations"
@@ -56,14 +62,15 @@ function Evaluations({ data }: { data?: EvalResults }) {
         <>
           <div className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4">
             {[
-              ["Runs recorded", s.runs],
-              ["Scenario runs passed", `${s.passed} / ${s.case_runs}`],
-              ["Classification graded", s.classification_graded],
-              ["Classification accuracy", pct(s.classification_accuracy)],
-            ].map(([k, v]) => (
+              ["Latest run", latest ? `${latest.passed} / ${latest.total} passed` : "-", latest ? `${runDate(latest.name)} · ${latest.model ?? "model not recorded"}` : ""],
+              ["All recorded runs", `${s.passed} / ${s.case_runs} passed`, `${s.runs} runs, newest first`],
+              ["Scenarios covered", scenarios, "distinct scenarios across runs"],
+              ["Classification accuracy", pct(s.classification_accuracy), `${s.classification_correct} of ${s.classification_graded} graded scenario runs`],
+            ].map(([k, v, hint]) => (
               <div key={String(k)} className="bg-surface px-4 py-3">
                 <p className="text-[11.5px] text-fg-subtle">{k}</p>
                 <p className="mt-0.5 text-[18px] font-semibold tabular-nums">{v}</p>
+                {hint && <p className="mt-0.5 truncate text-[11.5px] text-fg-subtle">{hint}</p>}
               </div>
             ))}
           </div>
@@ -128,7 +135,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
               </tbody>
             </table>
           </div>
-          <p className="px-4 py-3 text-[11.5px] text-fg-subtle">Free-tier model runs. Failures are kept on purpose: several of them led to fixes listed in the decision log.</p>
+          <p className="px-4 py-3 text-[11.5px] text-fg-subtle">Free-tier model runs. Each run reflects the code at the time it was recorded, so early development runs predate later fixes. Failures are kept on purpose: several of them led to fixes listed in the decision log.</p>
         </>
       )}
       <EvalReportDialog name={report} onClose={() => setReport(null)} />
@@ -139,7 +146,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
 function ToolsTable({ tools }: { tools: AnalyticsData["tools"] }) {
   const max = Math.max(1, ...tools.map((t) => t.calls));
   return (
-    <div className="max-h-[360px] overflow-y-auto">
+    <div className="max-h-[360px] overflow-y-auto" tabIndex={0} role="region" aria-label="Tool usage table">
       <table className="w-full text-[12.5px]">
         <thead className="sticky top-0 bg-surface text-left text-[11px] uppercase tracking-[0.05em] text-fg-subtle">
           <tr className="border-b border-border"><th className="px-4 py-2 font-medium">Tool</th><th className="px-2 py-2 font-medium">Calls</th>
@@ -246,7 +253,8 @@ export default function Analytics() {
 
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card>
-                  <CardHeader title="Model usage" description={`Calls and tool calls per ${d.bucket}`} />
+                  <CardHeader title="Model usage" description={`Calls and tool calls per ${d.bucket}`} actions={<Legend items={[
+                    { label: "Model calls", color: CHART_COLORS[0] }, { label: "Tool calls", color: CHART_COLORS[2] }]} />} />
                   <div className="px-2 pb-3">
                     <BarsChart data={d.series} xFormat={(t) => bucketLabel(t, d.bucket)} height={220} series={[
                       { key: "llm_calls", name: "Model calls", color: CHART_COLORS[0] }, { key: "tool_calls", name: "Tool calls", color: CHART_COLORS[2] }]} />
@@ -273,7 +281,7 @@ export default function Analytics() {
                         <div key={String(k)} className="rounded-md bg-surface-2/60 py-2"><p className="text-[18px] font-semibold tabular-nums">{v}</p><p className="text-[11px] text-fg-subtle">{k}</p></div>
                       ))}
                     </div>
-                    <p className="mt-3 text-[12px] text-fg-muted">{d.fixes.prs} PRs opened · {d.fixes.prs_merged} merged · {d.fixes.prs_rejected} rejected · {d.fixes.prs_open} open</p>
+                    <p className="mt-3 text-[12px] text-fg-muted">{plural(d.fixes.prs, "PR")} opened · {d.fixes.prs_merged} merged · {d.fixes.prs_rejected} rejected · {d.fixes.prs_open} open</p>
                   </Card>
                   <Card className="p-4">
                     <div className="flex items-center gap-2 text-[13px] font-semibold"><ShieldCheck className="size-4 text-success" />Human approvals</div>

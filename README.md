@@ -191,8 +191,8 @@ They predate the guard changes in decisions D19-D20 of the [decision log](docs/D
 | Classification correct | 8 of 9 graded runs (89%) |
 | Per scenario | S1 dashboard bug: 2 of 5 passed (flaky on flash-lite; see limitations) · S2 ambiguous requirement: 1 of 2 · S3 7 PM calling rule: 2 of 2 · S4 conflicting stakeholders: 1 of 1 · S5 failed autonomous fix: 1 of 2 |
 
-The failed runs are kept on purpose. Each one led to a fix that the decision log records, such as enforced escalation
-after the last failed attempt and an outcome check that catches partial fixes. The Analytics page shows the same
+The failed runs are kept on purpose. Several of them led to fixes that the decision log records, such as enforced
+escalation after the last failed attempt and an outcome check that catches partial fixes. The Analytics page shows the same
 runs, with per-scenario checks and the full reports.
 
 ## API

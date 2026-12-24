@@ -128,7 +128,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
               </tbody>
             </table>
           </div>
-          <p className="px-4 py-3 text-[11.5px] text-fg-subtle">Free-tier model runs. Failures are kept on purpose: they are what drove fixes listed in the decision log.</p>
+          <p className="px-4 py-3 text-[11.5px] text-fg-subtle">Free-tier model runs. Failures are kept on purpose: several of them led to fixes listed in the decision log.</p>
         </>
       )}
       <EvalReportDialog name={report} onClose={() => setReport(null)} />

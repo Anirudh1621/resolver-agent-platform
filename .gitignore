@@ -9,4 +9,8 @@ sandbox/collections_service/logs/
 evals/results/*.json
 *.pdf
 node_modules/
+frontend/dist/
 .vscode/
+*.tsbuildinfo
+frontend/test-results/
+frontend/playwright-report/

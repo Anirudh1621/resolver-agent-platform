@@ -16,11 +16,25 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("LLM_API_KEY", "")
+    monkeypatch.setenv("DEMO_EXAMPLES", "false")              # tests start from an empty installation
+    monkeypatch.setenv("PUBLIC_MODE", "false")
+    monkeypatch.setenv("RATE_LIMIT_WRITES_PER_MINUTE", "0")   # tests make many writes quickly
+    monkeypatch.delenv("LLM_FALLBACK_MODEL", raising=False)
+    monkeypatch.delenv("LLM_DAILY_CALL_BUDGET", raising=False)
+    monkeypatch.delenv("LLM_DAILY_TOKEN_BUDGET", raising=False)
     from resolver import config, llm, workflow
     config.reload_settings()
     workflow.startup()
+    from resolver.api import limits
+    limits.reset()
     yield
+    # Agent turns started in the background (e.g. by an API call) must not outlive the test: case ids restart at 1
+    # in every fresh database, so a leftover turn would hold the next test's case lock or write into its database.
+    from resolver.agent import orchestrator
+    finished = orchestrator.wait_for_background_turns(30)
+    orchestrator._locks.clear()
     llm.set_llm(None)
+    assert finished, "a background agent turn was still running 30 s after the test ended"
 
 
 @pytest.fixture

@@ -54,8 +54,10 @@ def test_llm_outage_keeps_input_and_retries(new_case):
     case = db.get_case(cid)
     assert case["pending_retry"] == 1 and "503" in case["last_error"]
     assert any("couldn't reach the AI model" in m["content"] for m in db.q("SELECT * FROM messages WHERE case_id=?", (cid,)))
+    assert case["retry_count"] == 1 and case["next_retry_at"]  # retried with back-off, not every minute
     llm.set_llm(FakeLLM(["Back online: which date are you looking at?"]))
-    summary = workflow.run_followups()
+    assert workflow.run_followups()["retries"] == 0           # still inside the back-off window
+    summary = workflow.run_followups(advance_hours=0.05)       # 3 minutes later
     assert summary["retries"] == 1
     orchestrator._executor.submit(lambda: None).result()  # flush
     import time
@@ -121,7 +123,7 @@ def test_repeated_identical_calls_are_cut_off(new_case):
 
 def test_injected_malformed_args_fault(new_case):
     cid, _ = new_case()
-    db.execute("INSERT OR REPLACE INTO faults VALUES ('malformed_tool_args', 1)")
+    db.execute("INSERT OR REPLACE INTO faults (name, enabled) VALUES ('malformed_tool_args', 1)")
     fake = FakeLLM([[call("set_classification", category="unclear", confidence=0.2, rationale="x")],
                     [call("set_classification", category="unclear", confidence=0.2, rationale="retry")], "ok"])
     llm.set_llm(fake)

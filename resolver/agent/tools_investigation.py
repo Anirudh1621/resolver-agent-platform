@@ -3,6 +3,7 @@ database, logs, source code, configuration and HTTP API."""
 import re
 import sqlite3
 import time
+from pathlib import Path
 
 from resolver import db, sandbox
 from resolver.agent.registry import ToolError, tool
@@ -87,16 +88,29 @@ def read_logs(ctx, pattern=None, level=None, since=None, until=None, limit=40):
     return head + "\n" + "\n".join(out[-limit:])
 
 
-@tool("list_source_files", "List the sample service's source, test and configuration files.", {})
-def list_source_files(ctx):
-    return sandbox.source_files()
+def _root(ctx, attempt_id) -> Path:
+    """Production code, or a fix attempt's workspace when attempt_id is given (read-only either way)."""
+    if attempt_id is None:
+        return sandbox.ensure_prod()
+    a = db.q1("SELECT workspace FROM fix_attempts WHERE id=? AND case_id=?", (attempt_id, ctx.case_id))
+    if not a or not Path(a["workspace"]).is_dir():
+        raise ToolError(f"fix attempt {attempt_id} not found for this case")
+    return Path(a["workspace"])
 
 
-@tool("read_source_file", "Read a source/config/test file of the service with line numbers (paths from list_source_files).",
-      {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path"])
-def read_source_file(ctx, path, start_line=1, end_line=400):
+@tool("list_source_files", "List the sample service's source, test and configuration files (or a fix attempt's, with attempt_id).",
+      {"attempt_id": {"type": "integer"}})
+def list_source_files(ctx, attempt_id=None):
+    return sandbox.source_files(_root(ctx, attempt_id))
+
+
+@tool("read_source_file", """Read a source/config/test file of the service with line numbers (paths from list_source_files).
+Pass attempt_id to read the file as it is in that fix attempt's workspace (e.g. to debug your own test).""",
+      {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"},
+       "attempt_id": {"type": "integer"}}, ["path"])
+def read_source_file(ctx, path, start_line=1, end_line=400, attempt_id=None):
     try:
-        p = sandbox.safe_path(sandbox.ensure_prod(), path)
+        p = sandbox.safe_path(_root(ctx, attempt_id), path)
     except ValueError as e:
         raise ToolError(str(e))
     if not p.is_file():
@@ -126,19 +140,49 @@ def search_code(ctx, pattern):
 @tool("call_service_api", """
 Call the production service HTTP API (GET only; authorised, read-only) to reproduce behaviour as users see it.
 Endpoints: /dashboard/summary?date=YYYY-MM-DD[&portfolio=PL|BNPL|CC], /dialer/can_call?loan_id=L-1001[&at=ISO-UTC],
-/reports/export?start=YYYY-MM-DD&end=YYYY-MM-DD&role=<role>, /health""",
-      {"path": {"type": "string"}, "params": {"type": "object"}}, ["path"])
-def call_service_api(ctx, path, params=None):
+/reports/export?start=YYYY-MM-DD&end=YYYY-MM-DD&role=<role>, /health
+Pass attempt_id to send the same request to a fix attempt's code instead (on a private copy of the production
+data; nothing is deployed): use it to check that your fix produces the source-of-truth result, not just green tests.""",
+      {"path": {"type": "string"}, "params": {"type": "object"},
+       "attempt_id": {"type": "integer", "description": "optional: run against this fix attempt's code"}}, ["path"])
+def call_service_api(ctx, path, params=None, attempt_id=None):
     from urllib.parse import parse_qsl, urlsplit
 
     # Accept both styles: path="/x?date=..." and path="/x" + params={...}
     parts = urlsplit(path)
     merged = dict(parse_qsl(parts.query))
     merged.update({k: str(v) for k, v in (params or {}).items()})
-    client = sandbox.service_client()
-    r = client.get(parts.path, params=merged)
+    if attempt_id is not None:
+        a = db.q1("SELECT * FROM fix_attempts WHERE id=? AND case_id=?", (attempt_id, ctx.case_id))
+        if not a:
+            raise ToolError(f"fix attempt {attempt_id} not found for this case")
+        try:
+            out = sandbox.preview_api(Path(a["workspace"]), parts.path, merged)
+        except sandbox.PreviewError as e:
+            raise ToolError(str(e))
+        return {**out, "ran_against": f"fix attempt #{a['attempt_no']} (not deployed; private copy of production data)"}
     try:
-        body = r.json()
-    except ValueError:
-        body = r.text[:2000]
-    return {"status_code": r.status_code, "body": body}
+        return sandbox.service_get(parts.path, merged)
+    except sandbox.PreviewError as e:
+        raise ToolError(f"the production service failed on this request: {e}")
+
+
+# Where evidence for a bug can come from. A run that never opened the logs missed the nightly reconciliation lines
+# that listed every mismatching day, so the case file shows which sources are still unchecked.
+EVIDENCE_SOURCES = {
+    "production API (call_service_api)": lambda a: a["action"] == "tool.call_service_api" and a["args"].get("attempt_id") is None,
+    "database (query_database)": lambda a: a["action"] in ("tool.query_database", "tool.describe_database"),
+    "logs (read_logs)": lambda a: a["action"] == "tool.read_logs",
+    "source code (read_source_file, search_code)": lambda a: a["action"] == "tool.search_code" or (
+        a["action"] == "tool.read_source_file" and not str(a["args"].get("path", "")).startswith("config")),
+    "configuration (config/settings.json)": lambda a: a["action"] == "tool.read_source_file" and str(
+        a["args"].get("path", "")).startswith("config"),
+    "knowledge (search_knowledge)": lambda a: a["action"] == "tool.search_knowledge",
+}
+
+
+def evidence_coverage(case_id: int) -> dict[str, bool]:
+    rows = [{"action": r["action"], "args": (r["details"] or {}).get("args") or {}}
+            for r in db.q("SELECT action, details FROM audit_log WHERE case_id=? AND ok=1 AND action LIKE 'tool.%'",
+                          (case_id,))]
+    return {name: any(test(r) for r in rows) for name, test in EVIDENCE_SOURCES.items()}

@@ -1,12 +1,26 @@
 from resolver.llm.base import LLMClient, LLMError, LLMNotConfigured, LLMResponse, ToolCall  # noqa: F401
 
 _override = None
+_fallback_override = None
 
 
-def set_llm(client) -> None:
-    """Inject an LLM client (tests, evals). Pass None to go back to the configured provider."""
-    global _override
-    _override = client
+def set_llm(client, fallback=None) -> None:
+    """Inject an LLM client (tests, evals), optionally with a fallback client. None = the configured provider."""
+    global _override, _fallback_override
+    _override, _fallback_override = client, fallback
+
+
+def get_fallback_llm(primary) -> "LLMClient | None":
+    """The optional same-provider fallback model (LLM_FALLBACK_MODEL), or None. Off unless explicitly configured."""
+    if _override is not None:
+        return _fallback_override
+    from resolver import config
+    from resolver.llm.openai_compat import OpenAICompatClient
+
+    s = config.settings
+    if not s.llm_fallback_model or s.llm_fallback_model == getattr(primary, "model", None) or not s.llm_configured:
+        return None
+    return OpenAICompatClient.shared(s, model=s.llm_fallback_model)
 
 
 def get_llm() -> LLMClient:

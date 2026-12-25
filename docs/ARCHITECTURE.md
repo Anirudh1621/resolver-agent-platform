@@ -14,7 +14,7 @@
  |  agent/orchestrator.py   one TURN = model <-> tools loop until it replies         |
  |     context.py  system prompt + CASE FILE (structured state) + recent messages    |
  |     registry.py validate args -> risk policy -> run tool -> audit -> result       |
- |     tools_case / tools_investigation / tools_fix / tools_product (25 tools)       |
+ |     tools_case / tools_investigation / tools_fix / tools_product (26 tools)       |
  |        |                  |                         |                             |
  |        v                  v                         v                             |
  |   SQLite (db.py)     sandbox.py                knowledge.py                        |
@@ -99,7 +99,7 @@ Every tool declares a risk level ([registry.py](../resolver/agent/registry.py)):
 |---|---|
 | read | search_knowledge, find_similar_cases, describe_database, query_database, read_logs, list_source_files, read_source_file, search_code, call_service_api, get_case_artifacts |
 | case_write | update_case_record, set_classification, set_status, mark_duplicate, update_prd, record_decision, flag_conflict, schedule_followup |
-| sandbox_write | propose_fix, run_tests (disabled entirely when `AUTOFIX_ENABLED=false`) |
+| sandbox_write | propose_fix, run_tests, verify_fix (disabled entirely when `AUTOFIX_ENABLED=false`) |
 | external_write | open_pull_request, escalate_to_engineering, request_approval, create_tickets, notify_stakeholder |
 
 There is **no production-write tool**. Deploying a change, approving anything, resolving a conflict, or
@@ -114,19 +114,27 @@ closing a case are human actions behind RBAC.
 | Fixes only for cases classified `bug` with at least `MIN_FIX_CONFIDENCE`; config/data/logs are protected paths, compared after normalising `./`, `..`, backslashes and case | `propose_fix`, `sandbox.normalize_rel` |
 | Edits must match exactly once; failed edits don't consume an attempt | `sandbox.apply_edits` |
 | Max fix attempts per case, then escalation is the only path | `propose_fix` |
-| PR only from an attempt whose tests passed **and** whose outcome was checked (`call_service_api` with that `attempt_id`); the stated comparison goes into the PR description; one open PR per case | `open_pull_request` |
+| A regression test must exist and fail on the original code with an assertion (a crash or error proves nothing), and the same tests must pass, not skip, on the candidate; baseline tests cannot be edited, deleted or skipped | `run_tests`, `sandbox.regression_check` |
+| Repair request (the sample's internal pull request) only when the platform recorded, for that attempt: tests passed, regression proven, and a passing `verify_fix` that is not stale (any later edit or a missing workspace makes it stale); one open request per case | `open_pull_request`, `tools_fix.repair_gate` |
+| Outcome verification is computed by the platform, never reported by the model: the endpoint is replayed on a snapshot of the candidate for every date and portfolio and compared with `finance_ledger` (totals, counts) and the contract's channel split, then again on a changed dataset against the contract, and unrelated endpoints must not change. An empty or inconsistent reference, an empty domain, or a missing, truncated or malformed answer is an error, never a pass | `verify_fix`, `verification.verify_dashboard` |
+| No automatic outcome check for the reported problem (`unsupported`): escalate at once, one ticket per case, attempt and workspace kept for a person to verify | `tools_fix._escalate_for_human_verification` |
+| Escalation after the attempt budget, but not while a tested candidate is still waiting for verification | `tools_fix._auto_escalate_if_exhausted` |
 | A merge is refused if production changed since the attempt's base (optimistic concurrency) | `sandbox.check_mergeable` |
-| Agreed decisions cannot be overwritten; contradiction means `flag_conflict` | `record_decision` |
-| PRD approval needs required sections and no open conflicts | `request_approval` |
-| Editing an approved PRD returns it to draft (re-approval needed) | `update_prd` |
-| Engineering tickets need an approved PRD | `create_tickets` |
-| "Resolved" needs a resolution and no open PRs, pending approvals or unfinished tickets | `set_status` |
-| Human approvals are role-bound (requested role or admin) | `workflow.decide_approval` |
+| Agreed decisions cannot be overwritten (checked before anything else); contradiction means `flag_conflict`; each decision must cite a message from a person on the case | `record_decision` |
+| PRD approval needs required sections and no open conflicts; it is bound to a fingerprint of the sections and agreed decisions | `request_approval`, `prd_fingerprint` |
+| Any change to the PRD or its decisions supersedes a pending approval and invalidates an approved one | `refresh_prd_approvals` |
+| Changes touching a compliance control (from policy front matter: `final_authority: compliance`, `controls:`) are approved by compliance, and only compliance resolves their conflicts | `request_approval`, `workflow.resolve_conflict` |
+| Engineering tickets need an approval for the current fingerprint | `create_tickets` |
+| Numbers in a PRD without a cited source are returned to the agent as `unsourced_numbers` | `update_prd` |
+| "Resolved" needs a resolution, no open work, and the requester's confirmation in a message sent after the answer was delivered (or a human closing the case with a reason) | `set_status`, `workflow.confirm_resolution`, `workflow.close_case` |
+| Human approvals are role-bound and checked against current blockers inside the same transaction as the state change | `workflow.decide_approval` |
+| Material from other cases (knowledge, similar cases, duplicates) reaches the prompt only if every non-staff viewer of this case may see it; filtered before ranking | `access.py`, `knowledge.similar_cases` |
 
 The prompt explains the *why*; the code guarantees the *what*. A model that ignores the prompt still
 cannot cause a bad outcome. It gets an explanatory error and has to choose another path. The limit of this is
 judgement: code can force the agent to check the outcome, but not to compare it with the right thing. Human review
-of the pull request is the backstop for that.
+of the pull request is the backstop for that. For the sample dashboard this limit was removed: `verify_fix` makes the
+comparison itself instead of trusting the agent's choice.
 
 ### Running model-written code
 
@@ -138,7 +146,10 @@ of the pull request is the backstop for that.
 
 The **fix preview** runs the attempt's version of the service API against a private snapshot of the production
 database, taken with the SQLite backup API. The agent sees what the fix would change before anyone merges it.
-This isolation contains accidents, not attacks; see [LIMITATIONS.md](LIMITATIONS.md).
+**Verification** (`verification.py`) uses the same launcher on a copy of the candidate and runs all its requests in
+a few batch processes (one per dataset and code version), so checking 26 days × 4 portfolio views does not start a hundred subprocesses.
+This isolation contains accidents, not attacks: the child runs as the same OS user. In public mode `_run_isolated`
+refuses to run at all (the seed script uses an explicit `trusted_execution()` block). See [LIMITATIONS.md](LIMITATIONS.md).
 
 ## 5. State model
 
@@ -151,10 +162,10 @@ startup (`db.MIGRATIONS`, checked against `PRAGMA table_info`), so an existing d
 
 Case status is set by the agent (`set_status`) within guards. Typical paths:
 
-- bug: `gathering_info -> investigating -> fixing -> awaiting_review -> (merge) -> awaiting_validation -> resolved`, or `-> escalated`
+- bug: `gathering_info -> investigating -> fixing -> awaiting_review -> (merge) -> awaiting_validation -> (requester confirms) -> resolved`, or `-> escalated`
 - product: `gathering_info -> awaiting_approval (PRD) -> in_progress (tickets) -> awaiting_validation -> resolved`
 - config: `investigating -> awaiting_approval / in_progress (config ticket) -> resolved`
-- any: `-> duplicate`, `resolved -> reopened`
+- any: `-> duplicate`, `resolved/closed -> reopened` (the requester or staff, with a reason)
 
 ## 6. Human in the loop
 
@@ -204,7 +215,12 @@ stable: at 0.3 or above a case is shown as a *likely duplicate* with the shared 
 - Tool results are truncated (`TOOL_RESULT_MAX_CHARS`); SQL is row-capped and the tool asks for aggregates.
 - The client-side rate limiter keeps free tiers from returning 429s, and the backoff honours `retry-after`.
 - Follow-up reminders are deterministic (no LLM); the LLM is only invoked when a decision is needed.
-- Cost is tracked per call. On a paid tier the same metrics show $/case.
+- Cost is tracked per call, with the number of HTTP attempts, so retries count against the rolling 24-hour call and
+  token budgets (`LLM_DAILY_CALL_BUDGET`, `LLM_DAILY_TOKEN_BUDGET`). An optional same-provider `LLM_FALLBACK_MODEL`
+  answers when the main model is rate-limited or down; those calls are logged with a `:fallback` purpose.
+- `python -m evals.measure` summarises the recorded runs offline (median 8.6k prompt tokens and 7 s per call; tool
+  specs about 4.9k tokens). No prompt was shortened, because the effect on accuracy could not be measured without live
+  runs.
 
 ## 10. Changing a core workflow (live-modification guide)
 

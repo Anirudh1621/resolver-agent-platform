@@ -2,20 +2,33 @@
 
 ## Status of verification (2026-12-25)
 - **Verified on the development machine:**
-  - The 131 platform tests and the sample service's 13 tests pass, also from a fresh clone that follows the README.
+  - The 223 platform tests and the sample service's 13 tests pass. The previous version (192 tests) was also
+    checked in a clean copy set up from scratch the way the README describes (new virtualenv, `pip install`,
+    `npm ci`, build); that setup has not changed since.
   - The web app type-checks and builds.
-  - 35 Playwright tests pass in Edge against a seeded server: 13 user flows and 22 axe-core WCAG 2.1 AA scans
-    (11 screens in both themes).
-  - Every screen was also reviewed by screenshot at desktop, tablet and phone widths in both themes.
-  - The live Gemini key, tool calling and the embeddings endpoint work.
-- **Verified only in CI:** the Docker image. There is no Docker on the development machine, so the CI job builds the
+  - 43 Playwright tests pass in Edge against a seeded server: 17 user flows and 26 axe-core WCAG 2.1 AA scans
+    (13 screens in both themes).
+  - Every main screen was also reviewed by screenshot at desktop (1440 px), tablet (820 px) and phone (390 px) widths
+    in both themes, with no horizontal overflow.
+  - A copy of a database from before these changes upgrades in place: its cases keep working, no examples are added
+    to it, and every endpoint answers.
+  - A server restart keeps all data, does not seed the examples twice, and marks interrupted turns for retry.
+  - Public mode, on a real server: reads work; creating cases, replying, approving, the admin and audit endpoints and
+    sandbox reset are all refused with 403; the examples seed completely.
+  - Earlier in development the live Gemini key, tool calling and the embeddings endpoint worked. They were not
+    rechecked in this round, because that key must not be used again and no replacement was authorised.
+- **Verified only in CI:** the Docker image. There is no Docker on the development machine. The CI job builds the
   image and smoke-tests it: health check, web routes, authentication, uid 1000, data surviving a container restart,
-  and the image's HEALTHCHECK.
+  and the image's HEALTHCHECK. It was green on the last pushed commit. The current changes, including a new
+  public-mode smoke step, have not run in CI yet.
 - **Not verified:**
   - an actual deployment to Render or Hugging Face
   - load beyond the concurrency tests
   - retrieval quality on a corpus larger than the few dozen bundled documents
-- **Live-model runs on the current code** (`gemini-flash-lite-latest`, free tier):
+- **Not run live after the latest changes:** verified repair, privacy filtering, approval fingerprints, scoring v2 and
+  the new repair cases E12 and E13 were built and tested offline only, because no authorised model key was available.
+  Their effect on live accuracy is unknown.
+- **Live-model runs recorded on 2026-12-25, before those changes** (`gemini-flash-lite-latest`, free tier, scoring v1):
   - S2, S3, S4 and the six unseen-style cases E6-E11 pass.
   - S5 ends escalated, but only through the platform's enforced escalation: the model did not call the
     escalation tool itself.
@@ -42,8 +55,9 @@
   - Groq's free tier gives more daily headroom.
 - Small models are weaker at long tool chains: they may stop early, re-ask, or produce partial fixes.
   - The guards contain the damage, and the evals measure it.
-  - The outcome check is enforced, but the model still chooses what to compare against. One run "verified" a partial fix
-    against its own query instead of the ledger.
+  - Before `verify_fix`, the model chose what to compare against, and one run "verified" a partial fix against its own
+    query. The platform now makes that comparison, so a partial fix is blocked. That does not make the model find the
+    second cause: on the free model the likely outcome is a blocked repair and an escalation, not a solved bug.
 - Free-tier model names change often (`gemini-2.5-flash` is no longer offered to new keys).
   `python -m resolver.cli models` lists what your key can use.
 - Free tiers may use prompts for model improvement: do not put real customer data in this demo.
@@ -55,6 +69,12 @@
   rollback, though a merge is refused if production changed since the attempt was made.
 - Production verification after a merge is done by the agent through the API/DB on its next turn, not by a
   scheduled synthetic check.
+- **Outcome verification is specific to the sample dashboard.** `verify_fix` knows that endpoint's contract (the
+  finance ledger, portfolios, IST days, channel split). For any other endpoint it reports `unsupported`: the repair
+  request stays blocked and the case is escalated at once with the tested attempt, so a person verifies it. A new
+  service needs its own verification contract.
+- **The compliance domain** comes from policy front matter (`final_authority`, `controls`). A policy without that
+  metadata is not treated as a compliance control.
 - Stakeholders must open the case to participate; there is no inbound email/Slack channel.
 - **Fact-checking of replies:**
   - After fix work, one extra model call compares the reply with what the platform recorded (attempts, test results,
@@ -75,8 +95,14 @@
   - capped output and, on Linux, CPU, memory and file-size limits
   - a private copy of the data
 
-  That contains accidents, not attacks: the code can still read files the server user can read. Use a container or VM
-  per run for untrusted repositories.
+  That contains accidents, not attacks: the code runs as the same OS user, so it could read anything that user can read,
+  including `.env`. **Run the full workflow only on a machine you trust, with a model key you can revoke.** Public mode
+  switches code execution off entirely. Use a container or VM per run for untrusted repositories.
+- **Public mode** is read-only by design: visitors can browse the labelled examples but cannot raise a request or watch
+  the agent work. It uses its own database under `data/public-demo` and shows only example cases, so it cannot expose
+  an existing installation's work. That is the price of not running model-written code or spending a quota for anonymous visitors.
+- **Rate limits and budgets** are in-process. The per-user write limit uses the `X-User-Id` header (or the IP address),
+  which a client can change, so it limits honest overuse rather than a determined attacker.
 - **Retrieval** is keyword-based (BM25) unless `EMBEDDINGS_ENABLED=true`.
   - Without embeddings, paraphrases that share no words may be missed.
   - With them, every search spends extra free-tier quota.
@@ -91,7 +117,11 @@
 - **Bundle size:** the web app shell is about 190 KB gzipped. Pages load on demand; the pages with charts add about
   140 KB.
 - **Render's free tier** has no persistent disk: data resets on every redeploy and whenever the idle instance is
-  spun down.
+  spun down; the examples are re-seeded on the next start, which takes about 10-20 seconds, so the first visitor after a
+  cold start may briefly see an example that is still being built. A local install keeps everything in `data/` across restarts.
+- **Deploying from `main`:** a Render Blueprint linked to the repository deploys every push to its branch unless
+  auto-deploy is switched off in the dashboard. `render.yaml` does not set this, and the dashboard settings were not
+  checked.
 - **Legacy audit rows:** older databases contain hundreds of idle follow-up-sweep audit rows written before the
   worker became quiet. The audit view hides them unless you filter for `followups`; they are not deleted.
 
@@ -101,10 +131,10 @@ Principle: anything that must always happen is enforced in code, not left to the
   - Now, when the last allowed attempt fails, `run_tests` creates the escalation ticket and notifies engineering itself.
   - The agent can enrich that ticket but cannot skip it.
 - **Outcome before a pull request.** In S1 runs, the agent opened a PR as soon as its tests passed, even when a hint
-  told it to check the outcome first.
-  - `open_pull_request` now refuses until the agent has replayed the request against that attempt's code and stated
-    what it compared.
-  - The comparison is shown to the reviewer.
+  told it to check the outcome first; once forced to check, it compared against the wrong thing.
+  - `open_pull_request` now refuses until the platform has recorded passing tests, a regression test that fails on the
+    original code, and a passing, current `verify_fix` for that attempt.
+  - The verification result (coverage, remaining differences, unrelated changes) is shown to the reviewer.
 - **Requester questions go in the reply.** In Scenario 2, the agent had hidden its questions in a notification.
   `notify_stakeholder` now refuses to notify the person who wrote the latest message.
 - Earlier runs also surfaced, and led to fixes for:

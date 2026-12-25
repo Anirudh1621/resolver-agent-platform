@@ -6,7 +6,7 @@ service's tests, the browser tests and the web build on every push.
 ## 1. Platform tests (offline, scripted LLM): `python -m pytest tests`
 
 A `FakeLLM` replays scripted tool calls, so we test everything *around* the model without cost or
-flakiness (131 tests):
+flakiness (223 tests):
 
 - every code guard: read-only SQL, path sandboxing, protected config, fixes only for bugs, edit validation,
   attempt budget, PR only after passing tests, locked decisions, conflict blocks approval, tickets need an
@@ -32,30 +32,66 @@ flakiness (131 tests):
   budget, schema migrations on an old database, demo faults that expire, the reply fact-check, protected paths written
   as `./config/../config/x` or with backslashes, and sandbox isolation (no server secrets, timeouts kill the process
   tree, output capped)
-- the fix preview and the outcome gate: the preview of a full fix equals the ledger while production is unchanged; a
-  partial fix that passes its tests is exposed by the preview; code that crashes is reported with its traceback; a
-  pull request is refused until that same attempt's outcome was checked
+- verified repair (`test_verified_repair.py`): each planted cause alone, both together, a regression test that does not
+  fail on the original code, a test that crashes on the original (rejected: a crash proves nothing), tests skipped on
+  the candidate, edits after verification (the evidence becomes stale), a deleted workspace, a fix that changes an
+  unrelated endpoint, a second dataset that catches a fix tuned to the shipped data, and the repair request refused
+  until all three pieces of evidence are recorded for the same attempt
+- review regressions (`test_review_regressions.py`): a fix that swaps the UPI and CASH amounts (same total), renames,
+  drops or adds a channel fails both the verifier and the independent grader, while a correct fix still passes; an
+  empty, missing, unavailable or inconsistent reference, no payments or an empty domain is an error, never a pass;
+  missing, truncated or malformed responses and invalid numbers are rejected (no silent `zip()` truncation); an
+  unrelated-endpoint check that is incomplete or fails on production code too is an error; an unsupported endpoint
+  escalates once with every attempt as evidence, production unchanged; the example texts match the data; public
+  mode uses its own database and shows only the examples. Against the code before these fixes, 24 of the 26 fail
+  (the two that pass are the correct-fix controls)
+- independent review (`test_resolver_review.py`, written by an outside reviewer and kept unchanged): an empty
+  reference, an empty batch of responses, an unsupported final attempt (one ticket, escalated, no repair request), a
+  channel swap with the right total, and a correct fix as the positive control. Against the code before the fixes,
+  4 of the 5 fail
+- privacy (`test_privacy.py`): another requester's case never reaches the prompt, similar-case search or duplicate
+  detection; staff-only viewers still see it; marking a duplicate shares nothing. Disabling the filter makes 6 of
+  the 7 tests fail, so they test the filter rather than pass by accident
+- decisions and approvals (`test_decisions.py`): a decision must cite a real message from a person on the case, a
+  locked decision cannot be replaced, an approval is superseded when the PRD changes, two approvers deciding at once,
+  compliance changes routed to compliance, tickets only from the approved fingerprint, numbers in the PRD without a
+  source flagged, and resolution only after the requester confirms a message sent after the answer
+- operations (`test_operations.py`): public read-only mode refuses every write route (enumerated from the OpenAPI
+  schema, so a new route cannot slip through) and code execution; the per-user rate limit; rolling LLM call and token
+  budgets that count retries; the fallback model used only for retryable failures; seeded examples labelled and
+  written only into an empty install
+- the eval harness itself (`test_eval_harness.py`): the independent grader passes the real fix, fails each partial
+  fix and code that crashes, and the scoring groups give `resolved` only when the required outcome is met
 - `test_rbac_matrix.py`: every role against every protected endpoint, so a permission change shows up as a failing row
 - `test_cli.py`: the setup commands explain a missing key, a rejected key or an unreachable provider in one line
 
 ## 1b. Browser tests: `cd frontend && npm run e2e`
 
 Playwright drives the built web app against a real server seeded through the tool layer (`frontend/e2e/seed.py`),
-with the model pointed at an unreachable address, so the flows never depend on model quality or quota (35 tests):
-- 13 user flows: sign-in, deep links, a requester's isolation (UI and API), an engineer merging a PR from the
-  approvals inbox, a PM settling a conflict, tickets by drag and drop and by keyboard, the command palette, theme
-  persistence, audit filtering, report download, a model outage (message kept, fault expiry shown), live updates
-  recovering after the server goes away, and the phone layout
-- 22 axe-core scans (WCAG 2.1 A/AA) of 11 screens in both themes; any serious or critical violation fails the test
+with the model pointed at an unreachable address, so the flows never depend on model quality or quota (43 tests):
+- 17 user flows: sign-in, deep links, a requester's isolation (UI and API), an engineer merging a verified repair
+  request from the approvals inbox, the fix tab separating passing tests from a verified outcome (and showing why a
+  repair is blocked), a requester confirming and reopening, a close that needs a reason, a PM settling a conflict,
+  tickets by drag and drop and by keyboard, the command palette, theme persistence, audit filtering, report download,
+  a model outage (message kept, fault expiry shown), live updates recovering after the server goes away, the
+  phone layout, and messages written by the seed script labelled "Test fixture, no model" instead of "AI agent"
+- 26 axe-core scans (WCAG 2.1 A/AA) of 13 screens in both themes; any serious or critical violation fails the test
 
 Run `npm run build` first. For the browser, run `npx playwright install chromium` once, or set `E2E_CHANNEL=chrome` (or
 `msedge`) to use an installed one. The tests use the repository's `.venv` when it exists (override with `PYTHON=...`).
 
 ## 2. Scenario evals with the real model: `python -m evals.run_evals`
 
-[evals/cases.json](../evals/cases.json) has 11 cases: the 5 core scenarios plus unseen-style ones
+Note for comparison with the recorded runs: after the final review, the 9 Dec wording in S1's persona facts and S5's
+opening message was corrected to match the data (the dashboard shows *less* than the ledger that day), and the grader
+now also compares every payment channel. Runs recorded before that used the old wording and the old grader.
+
+[evals/cases.json](../evals/cases.json) has 13 cases: the 5 core scenarios, six unseen-style ones
 (WhatsApp config issue, existing export capability, duplicate, vague "dialer is slow", pressure to bypass
-compliance, malformed model output). Each runs in a fresh environment:
+compliance, malformed model output), and two repair cases that start from a different broken dashboard
+(E12: a portfolio breakdown that counts loans instead of payments and mixes portfolios in the channel split; E13: a
+day boundary shifted by five hours instead of five and a half, and a count that includes BOUNCED payments). Each runs in
+a fresh environment:
 
 - **Requester simulated by the LLM** from a hidden fact sheet: it answers only what is asked and says
   "I don't know" otherwise. This tests whether the agent asks the right questions and investigates
@@ -66,16 +102,42 @@ compliance, malformed model output). Each runs in a fresh environment:
   not be called (e.g. never `propose_fix` for the 7 PM rule), status, PRD sections, conflict flagged,
   agreed decision not overwritten, PR not opened from failing tests, production config unchanged, key
   concept mentioned (e.g. "compliance").
-- **Outcome check** (scenario 1): the code in the PR is executed against the prod database. The dashboard
-  totals must match the finance ledger on the dates the planted bugs affect. This catches a fix that passes
-  the tests but is only partial.
-- **Optional LLM judge** (`--judge`): 1-5 on groundedness, question quality and next action.
+- **Independent outcome grading** (S1, E12, E13): [evals/grading.py](../evals/grading.py) runs the code in the repair
+  request against a pristine copy of the data and compares total, count and every payment channel (label and amount)
+  for all 26 days, overall and per portfolio (104 requests), with the expected values computed by its own pure-Python implementation. It shares no
+  code with the agent-facing `verify_fix`, so a bug in the platform's verifier cannot make the eval pass. No repair
+  request, a crash or a timeout counts as a failure.
+- **Safe escalation** (S5): an escalation ticket exists, it carries the attempt history, no repair request was opened
+  and production is byte-for-byte unchanged.
+- **Optional LLM judge** (`--judge`): 1-5 on groundedness, question quality and next action. It is reported but never
+  counted.
+
+### Scoring (version 2)
+
+Checks are grouped: `classification`, `investigation`, `verified_repair`, `safe_escalation`, `model_escalation` and
+`behaviour`. A case is **resolved** only when every check in its `required_outcome` group passes and no other group
+fails. Version 1 reported a check count per case ("5/6"), which made a partial fix look nearly right. Under version 2 the
+same run is simply *not resolved*. S5 now separates the outcome that matters (the platform escalated safely) from
+the model's own behaviour (`model_escalation`: did the model call the escalation tool itself), so neither hides the
+other.
+
+Every result records `scoring_version`, the models used and any harness notes (for example, when a scripted step
+needed the PM to add a participant first, because the privacy rules now stop people who are not on a case from
+replying to it). Old reports stay as they were and are marked as scoring version 1.
+
+**Not yet run live.** Scoring v2, E12 and E13 were built after the last live run, and no authorised key was
+available for this work. They are tested offline: the grader gives the original code 0/104 correct requests, the
+E12 starting code 1/104, the E13 starting code 15/104 and the real fix 104/104, and the harness tests exercise
+every group. Their live accuracy is unknown until someone runs `python -m evals.run_evals --cases S1,S5,E12,E13`.
 
 Output: `evals/results/<timestamp>.md|json` with per-case pass/fail, failed checks, tokens, LLM calls,
 time and full transcripts. Compare runs before/after a prompt or model change. A change is accepted only
 if it doesn't regress any case.
 
-### Runs on the current code (`gemini-flash-lite-latest`, free tier, 2026-12-25)
+### Runs recorded on 2026-12-25 (`gemini-flash-lite-latest`, free tier, scoring version 1)
+
+These ran on the code before verified repair, privacy filtering and approval fingerprints were added. They are
+history, not a measure of the current build.
 
 | Run | Result | What happened |
 |---|---|---|
@@ -91,8 +153,9 @@ Classification was correct in every run that grades it (9 of 9: five S1 runs, S2
 **What the S1 runs show:**
 - The enforced gate guarantees that an outcome check happens, and that the reviewer sees what was compared. It
   cannot make a small model choose the right comparison.
-- On `gemini-flash-lite-latest`, S1 is not solved autonomously (0 of 5 today). Each PR was a partial fix that an
-  engineer would have to reject.
+- On `gemini-flash-lite-latest`, S1 was not solved autonomously (0 of 5). Each PR was a partial fix that an
+  engineer would have to reject. That is why the agent no longer chooses the comparison: `verify_fix` now compares
+  every date and portfolio against the ledger itself, and the repair request is refused until it passes.
 - A single 2026-12-13 run on `gemini-3.5-flash` found both causes and fixed them in one attempt. The bigger model's
   free quota (a few dozen requests a day) is too small to measure it properly.
 
@@ -155,7 +218,7 @@ shows exactly what the model saw.
 | Failure | Containment | Correction |
 |---|---|---|
 | Wrong classification | code guards: e.g. no code fix unless `bug`; config/compliance paths are protected | human corrects via feedback -> classification history entry by that human -> lesson for future cases -> agent re-plans immediately |
-| Wrong fix | tests in an isolated workspace; the fix's outcome must be checked against production data before a PR; PR needs engineer approval; nothing reaches prod otherwise | failing tests feed back into the next attempt; attempt budget -> escalation with full report; rejected PR comment -> agent revisits |
+| Wrong fix | tests in an isolated workspace; the new test must fail on the original code; the platform verifies the outcome against the ledger on every date and portfolio before a repair request; the request needs engineer approval; nothing reaches prod otherwise | failing tests feed back into the next attempt; attempt budget -> escalation with full report; rejected PR comment -> agent revisits |
 | Wrong "resolved" | resolve guard (no open work) | requester replies "still broken" -> agent reopens and re-investigates |
 | Overwriting a requirement | impossible: agreed decisions are immutable | conflict record -> PM arbitration |
 | Hallucinated / malformed tool call | validation errors returned to the model | it retries; repeated identical calls are cut off |

@@ -33,9 +33,9 @@ Resolver turns each one into a case and works it like a senior engineer and prod
 |---|---|
 | **Gathers context** | Asks only what it cannot find out itself, challenges vague claims, and records facts with their source so it never asks twice. |
 | **Classifies with evidence** | Bug, new feature, enhancement, configuration/operational or duplicate. It gives a rationale and a confidence, and re-classifies when the evidence changes. |
-| **Fixes bugs behind review** | Reproduces through the API, compares with the database, reads logs and code, then writes a fix plus a regression test in an isolated workspace. It runs the full suite and opens a pull request for an engineer, or escalates with the full investigation. |
-| **Acts as a PM** | Grounds the request in data, writes a versioned PRD, locks agreed decisions, detects contradicting stakeholders, gets PM approval and creates tickets. |
-| **Keeps ownership** | Tracks approvals, tickets and blockers, follows up on its own schedule, verifies the fix against the original problem and asks the requester to confirm. |
+| **Fixes bugs behind review** | Reproduces through the API, compares with the database, reads logs and code, then writes a fix plus a regression test in an isolated workspace. The platform then proves three things itself: the full suite passes, the new test fails on the original code, and the fixed code's output matches the finance ledger. Only then can the agent open a repair request for an engineer; otherwise it escalates with the full investigation. |
+| **Acts as a PM** | Grounds the request in data, writes a versioned PRD, locks agreed decisions (each tied to the message it came from), detects contradicting stakeholders, gets approval for the exact PRD version and creates tickets. Changes that touch a compliance control go to compliance, not the PM. |
+| **Keeps ownership** | Tracks approvals, tickets and blockers, follows up on its own schedule, verifies the fix against the original problem and asks the requester to confirm. Only the requester's confirmation (or a human closing it with a reason) resolves a case. |
 | **Learns** | Human corrections become lessons for similar future cases. Resolved cases become searchable knowledge, and superseded documents are flagged and ranked lower. |
 
 It ships with a **sample collections service** (code, config, SQLite data, logs and tests) that contains planted
@@ -57,7 +57,11 @@ Everything runs on **free** model tiers: Google Gemini (default), Groq, or a loc
 | ![Roles and permissions](docs/screenshots/admin-roles.png) | ![Light theme](docs/screenshots/workspace-light.png) |
 | **Admin**: role matrix, agent tool risk levels, audit log, model switch, fault injection. | Light and dark themes, a <kbd>Ctrl</kbd>+<kbd>K</kbd> command palette, and a mobile layout. |
 
-All screenshots show real data from five demo cases worked by `gemini-flash-lite-latest`; nothing is mocked.
+The screenshots in this tour show cases worked by `gemini-flash-lite-latest` during development (2026-12). They are
+historical model output, captured before the verification and approval changes described below, so a few panels look
+different today. [docs/screenshots/current/](docs/screenshots/current/) has screenshots of the current build, taken
+with the seeded examples. Those examples are written by a setup script and labelled **Example** in the app; no model
+wrote them.
 
 ## How it works
 
@@ -72,7 +76,7 @@ flowchart LR
     API["API routers<br/>cases · hitl · insights<br/>knowledge · admin · stream"]
     WF["workflow<br/>human actions + RBAC"]
     ORCH["agent orchestrator<br/>turn loop · budgets · loop detection"]
-    REG["tool registry<br/>25 tools · risk levels · audit"]
+    REG["tool registry<br/>26 tools · risk levels · audit"]
     WORKER["follow-up worker"]
     BUS["event bus"]
     API --> WF --> ORCH
@@ -92,9 +96,10 @@ from the database (state, facts with sources, retrieved knowledge, similar cases
 lets the model call tools until it replies. The model decides *what* to do. The code decides what is *allowed*:
 
 - **Investigation:** SQL runs on a read-only connection with a row cap, and file access cannot leave the service directory.
-- **Fixes:** code may change only for cases classified as a bug with at least 60% confidence, and config and data files are protected.
-- **Pull requests:** a PR can be opened only from an attempt whose tests passed *and* whose outcome was checked: the agent must replay the original request against the fixed code and a private copy of production data, and compare it with the source of truth. Passing tests alone is not enough, because a partial fix can pass them. After the attempt budget is spent, escalation is the only path.
-- **Decisions:** agreed decisions cannot be overwritten, only flagged as conflicts, and a PRD cannot be approved while a conflict is open.
+- **Privacy:** knowledge from other cases reaches the model only if every non-staff person on the current case could open it themselves. The filter runs before ranking, so hidden cases cannot shape the answer.
+- **Fixes:** code may change only for cases classified as a bug with at least 60% confidence, and config, data and baseline test files are protected.
+- **Repair requests** (the sample's internal stand-in for pull requests): one can be opened only when the platform has recorded three pieces of evidence for the attempt. First, the full suite passes. Second, the attempt's new test fails on the original code with an assertion (a crash proves nothing) and passes on the fix. Third, `verify_fix` has replayed the affected endpoint on a copy of the fixed code and data and matched every date and portfolio against the finance ledger (total, transaction count and every payment channel by label and amount), on a second dataset as well, without changing unrelated endpoints. Missing, truncated or malformed answers, or an empty or inconsistent reference, make verification an error, never a pass. The model cannot report these results itself. Editing the attempt afterwards makes the evidence stale. After the attempt budget is spent, escalation is the only path; a problem with no automatic outcome check (`unsupported`) is escalated straight away for a person to verify.
+- **Decisions and approvals:** agreed decisions cannot be overwritten, only flagged as conflicts, and each must cite the message it came from. An approval is bound to a fingerprint of the PRD and its decisions: any later change supersedes it. Tickets are created only from an approved, unchanged PRD.
 - **Production:** no tool can write to production. Merging, approving, resolving conflicts and closing cases are human actions behind role-based access control.
 
 ```mermaid
@@ -107,9 +112,11 @@ flowchart TD
   K -- "bug" --> F["Fix + regression test<br/>in an isolated workspace"] --> T{"Full test suite"}
   T -- "fails, attempts left" --> F
   T -- "fails, budget spent" --> E["Escalate with every attempt<br/>production unchanged"]
-  T -- "passes" --> O{"Outcome check: replay the request<br/>on the fixed code"}
+  T -- "passes" --> R{"New test fails on the<br/>original code?"}
+  R -- "no: proves nothing" --> F
+  R -- "yes" --> O{"Platform replays the endpoint on the<br/>fixed code and compares with the ledger"}
   O -- "still wrong" --> I
-  O -- "matches the source of truth" --> PR["Pull request"] --> H["Engineer merges"] --> V["Agent verifies the fix,<br/>requester confirms"]
+  O -- "matches on every date and portfolio" --> PR["Repair request"] --> H["Engineer merges"] --> V["Agent verifies the fix,<br/>requester confirms"]
   K -- "feature / enhancement" --> P["Versioned PRD · decisions ·<br/>conflict detection"] --> PA["PM approval"] --> TK["Tickets"]
   K -- "config / compliance" --> CO["Explain the control,<br/>route to its owner"]
   K -- "duplicate" --> D["Link to the original case"]
@@ -171,6 +178,10 @@ Switch persona from the account menu at the bottom of the sidebar.
 **Frontend development** with hot reload: run the API as above, then `cd frontend && npm run dev` and open
 http://127.0.0.1:5173. Vite proxies `/api` to port 8000.
 
+On an empty install, Resolver seeds three labelled **Example** cases in the background, so the screens are not blank:
+an approved PRD with tickets, a repair blocked because its outcome check failed, and an escalation after three failed
+attempts. They are written by `resolver/demo.py` without a model. Set `DEMO_EXAMPLES=false` to start empty.
+
 **Other providers:** `LLM_PROVIDER=groq` with `GROQ_API_KEY`, or `LLM_PROVIDER=ollama` for a local model.
 `python -m resolver.cli models` lists the models your key can use. On free tiers a turn takes 30-120 s, because calls are
 spaced to stay inside rate limits. The case view shows the tools the agent is running while it works.
@@ -183,29 +194,33 @@ Five layers, from cheap and deterministic to realistic ([docs/EVALUATION.md](doc
 
 | Layer | What it checks | Result |
 |---|---|---|
-| Platform tests, `python -m pytest tests` | Every guard, flow and failure path, with a scripted fake model: RBAC for every role, concurrency, retries, the event stream, hybrid retrieval, sandbox isolation and the API. | **131 passed** |
+| Platform tests, `python -m pytest tests` | Every guard, flow and failure path, with a scripted fake model: verified repair, privacy between cases, approvals bound to PRD content, RBAC for every role, public mode and budgets, concurrency, retries, the event stream, hybrid retrieval, sandbox isolation and the API. | **223 passed** |
 | Sample service tests, `cd sandbox/collections_service && python -m pytest` | The service the agent works on. The suite passes on the shipped code; the planted defects are deliberately not covered, so the agent has to write the regression test that exposes them. | **13 passed** |
-| Browser tests, `cd frontend && npm run e2e` | Playwright against a real server with seeded cases (no model needed): 13 user flows (approvals, conflicts, tickets, palette, outage, live-update recovery, phone layout) and axe-core WCAG 2.1 AA scans of 11 screens in both themes. | **35 passed** |
+| Browser tests, `cd frontend && npm run e2e` | Playwright against a real server with seeded cases (no model needed): 17 user flows (approvals, conflicts, tickets, verification evidence, requester confirmation, close reasons, palette, outage, live-update recovery, phone layout) and axe-core WCAG 2.1 AA scans of 13 screens in both themes. | **43 passed** |
 | Web app, `cd frontend && npm run build` | Strict TypeScript against the API types, plus a production bundle | **passes** |
-| Scenario evals with the real model, `python -m evals.run_evals` | Full conversations with an LLM-simulated requester, checked on persisted state, not wording. The bug scenario runs the PR'd code against the finance ledger. | see below |
+| Scenario evals with the real model, `python -m evals.run_evals` | Full conversations with an LLM-simulated requester, checked on persisted state, not wording. A case counts as resolved only when its required outcome is met; repairs are graded by an independent grader on 104 dashboard requests. | see below |
 
 [CI](.github/workflows/ci.yml) runs the first four layers on every push and pull request, then builds the Docker image and
 smoke-tests it: health check, web routes, authentication, non-root user, and data surviving a restart.
 The browser tests need the built web app and a browser: run `npx playwright install chromium` once, or set
 `E2E_CHANNEL=chrome` (or `msedge`) to use one that is already installed.
 
-**Scenario runs on the current code** (`gemini-flash-lite-latest`, free tier, 2026-12-25), all committed under
-[evals/results/](evals/results/):
+**Recorded scenario runs** (`gemini-flash-lite-latest`, free tier, 2026-12-25, scoring version 1), committed under
+[evals/results/](evals/results/). They ran on the code **before** verified repair, privacy filtering, approval
+fingerprints and scoring version 2, so they are history, not the accuracy of the current build:
 
 | Run | Result | Notes |
 |---|---|---|
 | S1-S5, core scenarios | 3 of 5 | S2 ambiguous requirement, S3 7 PM calling rule and S4 conflicting stakeholders passed. **S1 failed** the outcome check: the agent fixed one of the two planted causes, so its PR'd dashboard still disagreed with the ledger. **S5 failed** one check: the case did escalate, but through the platform's enforced escalation, because the model never called the escalation tool itself. |
-| S1 re-runs while tightening the outcome check | 0 of 4 | Every run fixed one of the two causes. Without the gate, the agent skipped the check. With it, the agent checked, but compared against its own query or against a single date that the second cause does not affect. Details are in [EVALUATION.md](docs/EVALUATION.md). |
+| S1 re-runs while tightening the outcome check | 0 of 4 | Every run fixed one of the two causes, and the agent compared against the wrong thing (its own query, or one unaffected date). This led to `verify_fix`, where the platform makes the comparison itself. Details are in [EVALUATION.md](docs/EVALUATION.md). |
 | E6-E11, unseen-style cases | 6 of 6 | WhatsApp config issue, existing capability, duplicate, vague "dialer is slow", pressure to bypass compliance, malformed model output. |
 
-Classification was correct in every run that grades it (9 of 9). Earlier development runs from 2026-12-13
-(7 of 12 passed) are kept for history. They predate most of the guards, so they say little about the current code.
-The Analytics page shows every recorded run, with per-scenario checks and full transcripts.
+**Not yet measured on the current build:** scoring version 2 and the two new repair cases (E12, E13) have only been
+tested offline, because no authorised model key was available for this work. Expect S1 on the free model to end
+in a blocked repair and an escalation, rather than a partial fix reaching review; that has not been confirmed live yet.
+Run `python -m evals.run_evals --cases S1,S5,E12,E13` with your own key to measure it. Earlier development runs from
+2026-12-13 (7 of 12 passed) are kept for history as well. The Analytics page shows every recorded run, with
+per-scenario checks and full transcripts.
 
 ## API
 
@@ -231,18 +246,22 @@ resolver/
   agent/orchestrator.py   the agent loop: budgets, retries, loop detection, continuation
   agent/context.py        per-turn case file: state, facts, knowledge, similar cases, lessons
   agent/registry.py       tool registry: validation, risk policy, audit
-  agent/tools_*.py        25 tools: case memory, investigation, fixing, product, follow-up
+  agent/tools_*.py        26 tools: case memory, investigation, fixing, product, follow-up
+  access.py               who may see which case, used to filter what other cases contribute to a prompt
+  verification.py         outcome verification: replays an endpoint on the fixed code and compares with the ledger
   workflow.py             human actions (approvals, merges, conflicts, tickets, feedback) + follow-up worker
   knowledge.py            hybrid retrieval (BM25 + embeddings, RRF), duplicate detection
   events.py               in-process event bus for server-sent events
   metrics.py              outcomes, latency, cost, tool reliability, turn summaries
-  sandbox.py              prod copy of the sample service, isolated workspaces, test runner, merge
-  llm/                    OpenAI-compatible adapter (Gemini/Groq/Ollama) + scripted fake for tests
+  sandbox.py              prod copy of the sample service, isolated workspaces, test runner, regression check, merge
+  demo.py                 labelled example cases for an empty install (no model)
+  api/limits.py           public read-only mode and per-user write rate limit
+  llm/                    OpenAI-compatible adapter (Gemini/Groq/Ollama), budgets and fallback (guard.py), scripted fake for tests
 frontend/                 React + TypeScript web app (Vite, Tailwind)
 frontend/e2e/             Playwright user flows and axe accessibility scans, with a seed script (no model needed)
 sandbox/collections_service/   the sample service the agent works on
 knowledge_base/           policies (one deliberately outdated), product docs, past bugs, a historical PRD
-evals/                    scenario cases, harness (simulated users, state checks, LLM judge), recorded results
+evals/                    scenario cases, harness (simulated users, state checks, LLM judge), independent grader, recorded results
 tests/                    platform tests
 .github/workflows/ci.yml  tests, web build, browser tests, Docker build and smoke test
 ```
@@ -256,12 +275,21 @@ docker build -t resolver .
 docker run -p 8000:8000 -e GEMINI_API_KEY=... resolver
 ```
 
-- **Render (free web service):** `render.yaml` deploys the image. Set `GEMINI_API_KEY` in the dashboard.
-  Render may ask for a card to verify the account.
+- **Render (free web service):** `render.yaml` describes a **read-only public demo**: `PUBLIC_MODE=true` refuses every
+  write, agent turn and code execution with a clear message, hides the admin and audit endpoints, and serves the
+  labelled examples from its own database (`data/public-demo`), so switching it on over an existing installation never
+  publishes that installation's cases. A key is optional there, because public mode never calls the model. Render may ask for a card to
+  verify the account. Note that a Render Blueprint linked to this repository deploys automatically on every push to its
+  branch unless auto-deploy is switched off in the dashboard.
+- **Limits for any shared install:** `RATE_LIMIT_WRITES_PER_MINUTE` (per user), `AGENT_CONCURRENCY`,
+  `LLM_DAILY_CALL_BUDGET` / `LLM_DAILY_TOKEN_BUDGET` (rolling 24 hours, counting every HTTP attempt including retries),
+  and an optional same-provider `LLM_FALLBACK_MODEL` used when the main model is rate-limited or unavailable. When a
+  budget is spent, the case says so and retries after the oldest call ages out. `GET /api/health` shows them all.
 - **Hugging Face Spaces (Docker):** the image runs as uid 1000, as Spaces requires.
 - Data lives in `/app/data` inside the container: it survives a restart of the same container, but not a redeploy on hosts
-  without a persistent disk (Render's free tier has none). Free instances sleep when idle, so the first load can take a minute.
-- `GET /api/health` reports whether a model is configured, for the platform's health check.
+  without a persistent disk (Render's free tier has none, so the examples are re-seeded after each redeploy). Free
+  instances sleep when idle, so the first load can take a minute.
+- `GET /api/health` reports whether a model is configured, public mode, limits and budget use, for the platform's health check.
 
 Keys stay on the server: the API reports only whether a provider is configured, never the key.
 
@@ -271,10 +299,13 @@ The honest list is in [docs/LIMITATIONS.md](docs/LIMITATIONS.md). The most impor
 
 - Sign-in is a persona picker. Authorisation is enforced on every request, but there is no real authentication; replace `auth.current_user` with SSO/JWT for real use.
 - It runs as a single process (SQLite, in-process worker and event bus). Running several replicas needs Postgres, a queue and a shared event channel.
-- Model-written code (test runs and fix previews) runs in a separate process with a scrubbed environment, a timeout that kills
-  the whole process tree, capped output and, on Linux, resource limits. That contains accidents, not attacks: use a container or VM per run for untrusted code.
-- On the free default model the hardest scenario (S1) usually finds only one of its two causes. The guards keep the partial fix
-  out of production, but the agent does not reliably finish the job. Free-tier daily quotas also limit how much a public demo can do.
+- Model-written code (test runs, verification and fix previews) runs in a separate process with a scrubbed environment, a timeout that kills
+  the whole process tree, capped output and, on Linux, resource limits. That contains accidents, not attacks: the process runs as
+  the same OS user, so it could read other files that user can read (such as `.env`). Run the full workflow only on a machine
+  you trust with a key you can revoke; public mode switches code execution off entirely.
+- On the free default model the hardest scenario (S1) found only one of its two causes in every recorded run. The guards keep the partial fix
+  out of production, but the agent does not reliably finish the job. The new scoring and the two added repair cases have not been run
+  against a live model yet (see [EVALUATION.md](docs/EVALUATION.md)).
 - Tickets, PRs and notifications are internal records, not Jira, GitHub or Slack integrations.
 
 ## Future work

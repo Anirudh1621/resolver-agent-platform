@@ -192,6 +192,53 @@ every protected endpoint.
   - Streaming the final reply would complicate the adapter, the event stream and the fact check, which may rewrite the
     reply before it is sent.
 
+### D25. The platform verifies repairs; the model does not report its own results
+- **Problem:** every recorded S1 run on the free model opened a pull request for a partial fix. The D21 gate forced an
+  outcome check, but the model chose what to compare against (its own query, or a single unaffected date).
+- **Decision:** a repair needs three pieces of evidence that the platform produces itself: the suite passes, the new
+  test fails on the original code with an assertion and passes on the fix, and `verify_fix` matches every date and
+  portfolio against the ledger, on a second dataset as well, without changing unrelated endpoints. The evidence is
+  tied to hashes of the candidate and the snapshot, so it goes stale when either changes.
+- **Considered:** more prompt wording (tried four times in D21, then stopped to avoid tuning the prompt to one
+  scenario); an LLM judge for fixes (it would be a model grading a model).
+- **Trade-off:** `verify_fix` knows the sample dashboard's contract (endpoint, ledger, portfolios). Another service
+  would need its own verification contract; it reports `unsupported` instead of passing, and the case is escalated
+  at once, because no further attempt could produce a verifiable repair.
+- **Correction after the final review:** the first version checked only that the channel split summed to the total,
+  so a candidate that swapped UPI and CASH amounts passed both the verifier and the grader. It also treated "nothing
+  compared" as "nothing wrong". Both checks now compare every channel by label and amount against values computed
+  from trusted data, and insufficient evidence is an error, never a pass.
+
+### D26. Privacy: filter what other cases contribute before ranking
+- Similar cases, retrieved knowledge and duplicate detection used to search every case. A requester's prompt could
+  therefore contain another requester's case.
+- Now material from another case is used only if every non-staff viewer of the current case could open it. The
+  filter runs before ranking, so hidden cases cannot change the order. Duplicate detection sees redacted entries
+  (id, status, score) so staff still learn a duplicate exists.
+
+### D27. Approvals bound to a PRD fingerprint; decisions cite their source
+- An approval used to cover "the PRD", so edits after approval could reach tickets unreviewed. Approvals now store a
+  fingerprint of the sections and agreed decisions. Any change supersedes them, and tickets need an approval for
+  the current fingerprint.
+- Decisions must cite a real message from a person on the case. A locked decision is checked before anything else,
+  so an attempt to replace it always gets the "flag a conflict" answer.
+- Compliance-controlled settings are declared in policy front matter, not hardcoded, and route approvals and
+  conflicts to compliance.
+
+### D28. Scoring v2: resolved or not, with an independent grader
+- Version 1 counted checks ("5/6"), which made a partial fix look nearly right. Version 2 groups checks and marks a
+  case resolved only when its required outcome is met.
+- The grader recomputes the expected dashboard in plain Python from a pristine copy of the data and shares no code with
+  `verify_fix`, so a verifier bug cannot pass the eval.
+- Old reports are kept unchanged and marked as version 1; no historical number is presented as current accuracy.
+
+### D29. A read-only public mode instead of a public agent
+- A public demo with a live agent would spend a free quota in minutes and run model-written code for anonymous
+  visitors on a shared machine. `PUBLIC_MODE` serves the labelled examples and refuses every write, agent turn and
+  code execution, both in middleware and in the services, so a missed route still cannot run code.
+- For shared private installs there are a per-user write rate limit, an agent concurrency cap, rolling call and
+  token budgets that count retries, and an optional same-provider fallback model.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.

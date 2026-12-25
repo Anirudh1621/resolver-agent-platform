@@ -7,14 +7,15 @@ Layout (under data/):
 The agent can never write to prod. Only a human merge (engineer approval of a PR) deploys a
 workspace change to prod.
 
-Running AI-written code (run_tests): the test suite runs in a child process with a minimal environment (no API
-keys or other secrets from the server's environment), its own process group (the whole tree is killed on timeout),
-a cap on captured output and, on Linux, CPU / memory / file-size limits. This contains accidents and keeps secrets
-out of reach; it is NOT a security boundary against hostile code (no network or filesystem isolation). See
-docs/LIMITATIONS.md for what a multi-tenant deployment would need (a throwaway container per test run).
+Running service code: AI-written fixes (tests, previews, verification) AND the production service itself (whose
+code includes merged AI-written fixes) run in a child process with a minimal environment (no API keys or other
+secrets from the server's environment), its own process group (the whole tree is killed on timeout), a cap on
+captured output, a throwaway copy of the database and, on Linux/macOS, CPU / memory / file-size limits. Service code
+never runs inside the server process. This contains accidents and keeps secrets out of reach; it is NOT a security
+boundary against hostile code (no network or filesystem isolation), which is why public mode disables execution
+(see docs/LIMITATIONS.md for what a multi-tenant deployment would need: a throwaway container per run).
 """
 import difflib
-import importlib
 import json
 import os
 import posixpath
@@ -26,12 +27,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 from resolver import config
 
-_import_lock = threading.Lock()
-_app_cache: dict = {}
 # seed.py generates the demo data (it effectively contains the answer key), so it is not part of "production".
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc", "seed.py")
 # Environment variables a test run may inherit: what Python, pytest and the OS need, nothing else.
@@ -77,7 +77,6 @@ def ensure_prod(reset: bool = False) -> Path:
     prod = config.settings.prod_sandbox
     if reset and prod.exists():
         shutil.rmtree(prod)
-        _app_cache.clear()
     if not prod.exists():
         prod.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(config.settings.sandbox_source, prod, ignore=COPY_IGNORE)
@@ -124,26 +123,57 @@ def create_workspace(case_id: int, attempt_no: int, base: Path | None = None) ->
     return ws
 
 
+# Files a fix attempt may not create or change: they decide which tests run and how, so changing them could make a
+# failing suite look green. Existing tests (the baseline suite) are protected separately: they can be read, not edited.
+PROTECTED_TEST_FILES = ("conftest.py", "pytest.ini", "setup.cfg", "pyproject.toml", "tox.ini")
+
+
+def baseline_tests(root: Path | None = None) -> list[str]:
+    """The production test files: every candidate must keep them, unchanged and passing."""
+    root = root or ensure_prod()
+    return sorted(p.relative_to(root).as_posix() for p in (root / "tests").rglob("*.py")) if (root / "tests").is_dir() else []
+
+
+def check_test_paths(rels: list[str], new_files: set[str]) -> None:
+    baseline = set(baseline_tests())
+    for rel in rels:
+        if posixpath.basename(rel) in PROTECTED_TEST_FILES:
+            raise ValueError(f"'{rel}' configures how tests run and cannot be created or changed by a fix attempt")
+        if rel in baseline and rel not in new_files:
+            raise ValueError(f"'{rel}' is part of the baseline test suite, which must stay unchanged. Add a new test "
+                             f"file under tests/ instead")
+        if rel in baseline:
+            raise ValueError(f"'{rel}' already exists in the baseline test suite: give your new test file another name")
+
+
 def apply_edits(ws: Path, edits: list[dict], new_files: list[dict]) -> list[str]:
-    """Apply exact find/replace edits. Each `find` must match exactly once. Returns changed files."""
+    """Apply exact find/replace edits. Each `find` must occur exactly `count` times (default 1); all of them are
+    replaced. An explicit count makes repeated code (the same filter in two queries) one unambiguous edit."""
     changed = []
+    check_test_paths([normalize_rel(e["path"]) for e in edits or []], set())
+    check_test_paths([normalize_rel(f["path"]) for f in new_files or []], {normalize_rel(f["path"]) for f in new_files or []})
     for i, e in enumerate(edits or []):
         rel = normalize_rel(e["path"])
         path = safe_path(ws, rel)
         if not path.exists():
             raise ValueError(f"edit {i}: file '{e['path']}' does not exist (use new_files to create files)")
         text = path.read_text(encoding="utf-8")
-        n = text.count(e["find"])
-        if n != 1:
-            raise ValueError(f"edit {i}: 'find' text must occur exactly once in {e['path']} (found {n} times). "
-                             f"Read the file again and copy the exact text, including indentation.")
-        path.write_text(text.replace(e["find"], e["replace"]), encoding="utf-8")
+        want = e.get("count") or 1
+        if not isinstance(want, int) or isinstance(want, bool) or want < 1:
+            raise ValueError(f"edit {i}: 'count' must be a positive integer")
+        n = text.count(e["find"]) if e["find"] else 0
+        if n != want:
+            hint = (f" If the same text appears {n} times and every occurrence should change, set count={n}."
+                    if n > 1 and want == 1 else " Read the file again and copy the exact text, including indentation.")
+            raise ValueError(f"edit {i}: 'find' text must occur exactly {'once' if want == 1 else f'{want} times'} in "
+                             f"{e['path']} (found {n}).{hint}")
+        path.write_text(text.replace(e["find"], e["replace"]), encoding="utf-8", newline="\n")
         changed.append(rel)
     for f in new_files or []:
         rel = normalize_rel(f["path"])
         path = safe_path(ws, rel)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f["content"], encoding="utf-8")
+        path.write_text(f["content"], encoding="utf-8", newline="\n")
         changed.append(rel)
     return sorted(set(changed))
 
@@ -182,9 +212,32 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+_trusted = threading.local()
+
+
+@contextmanager
+def trusted_execution():
+    """Allow code execution in public mode for the platform's own fixed examples (demo seeding), never for a turn."""
+    _trusted.on = True
+    try:
+        yield
+    finally:
+        _trusted.on = False
+
+
+def is_trusted() -> bool:
+    """True inside trusted_execution() on this thread (the platform's own fixed example script)."""
+    return bool(getattr(_trusted, "on", False))
+
+
 def _run_isolated(ws: Path, py_args: list[str], timeout_s: int) -> tuple[int | None, str]:
     """Run `python <py_args>` in a workspace the way AI-written code runs here: its own process (group), the scrubbed
-    environment, resource limits on Linux/macOS, output capped. Returns (exit code, or None on timeout; output)."""
+    environment, resource limits on Linux/macOS, output capped. Returns (exit code, or None on timeout; output).
+
+    Disabled in public mode: process isolation is not a security boundary strong enough for code written by a model
+    that untrusted visitors can steer, so a public deployment runs no such code at all."""
+    if config.settings.public_mode and not is_trusted():
+        raise PermissionError("code execution is disabled in the public read-only demo")
     if os.name == "nt":
         cmd = [sys.executable, *py_args]
         extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -207,17 +260,79 @@ def _run_isolated(ws: Path, py_args: list[str], timeout_s: int) -> tuple[int | N
     return code, out
 
 
-def run_tests(ws: Path, timeout_s: int | None = None) -> tuple[str, str]:
-    """Run the service test suite in the workspace. Returns (status, output)."""
+def run_tests(ws: Path, timeout_s: int | None = None, tests: list[str] | None = None) -> tuple[str, str, dict]:
+    """Run the service test suite (or only `tests`) in a directory. Returns (status, output, per-test results).
+
+    Per-test results come from pytest's JUnit report: {test id: 'passed' | 'failed' | 'crashed' | 'error' | 'skipped'}.
+    'failed' = an assertion failed; 'crashed' = the test body raised some other exception (for example it called a
+    function that does not exist); 'error' = it could not even run (import error, broken fixture)."""
     timeout_s = timeout_s or config.settings.test_timeout_s
-    code, out = _run_isolated(ws, ["-m", "pytest", "-q", "-rf", "--no-header", "-p", "no:cacheprovider"], timeout_s)
+    report = Path(tempfile.mkdtemp(prefix="junit-")) / "report.xml"
+    try:
+        args = ["-m", "pytest", "-q", "-rf", "--no-header", "-p", "no:cacheprovider", f"--junitxml={report}"]
+        code, out = _run_isolated(ws, args + list(tests or []), timeout_s)
+        results = _junit_results(report)
+    finally:
+        shutil.rmtree(report.parent, ignore_errors=True)
     if code is None:
-        return "error", f"test run timed out after {timeout_s}s (the test processes were stopped)"
+        return "error", f"test run timed out after {timeout_s}s (the test processes were stopped)", results
     if code == 0:
-        return "passed", out
+        return "passed", out, results
     if code == 1:
-        return "failed", out
-    return "error", out
+        return "failed", out, results
+    return "error", out, results
+
+
+def _junit_results(report: Path) -> dict[str, str]:
+    import xml.etree.ElementTree as ET
+    if not report.exists():
+        return {}
+    try:
+        root = ET.parse(report).getroot()
+    except ET.ParseError:
+        return {}
+    out = {}
+    for case in root.iter("testcase"):
+        name = f"{case.get('classname', '')}::{case.get('name', '')}"
+        tags = {child.tag: child for child in case}
+        if "error" in tags:
+            out[name] = "error"
+        elif "failure" in tags:
+            message = (tags["failure"].get("message") or "").lstrip()
+            out[name] = "failed" if message.startswith(("assert", "AssertionError")) else "crashed"
+        else:
+            out[name] = "skipped" if "skipped" in tags else "passed"
+    return out
+
+
+def regression_check(ws: Path, test_files: list[str], timeout_s: int | None = None) -> dict:
+    """Does the attempt's new test prove the bug? Run it against the ORIGINAL production code: at least one test
+    must fail an assertion there (an import error or a broken fixture proves nothing). The candidate side is covered
+    by the full suite passing."""
+    if not test_files:
+        return {"status": "missing", "detail": "the attempt adds no test file under tests/"}
+    tmp = Path(tempfile.mkdtemp(prefix="regression-", dir=ws.parent))
+    try:
+        shutil.copytree(ensure_prod(), tmp / "original", ignore=shutil.ignore_patterns(
+            "__pycache__", ".pytest_cache", "*.pyc", "data", "logs"))
+        for rel in test_files:
+            dst = safe_path(tmp / "original", rel)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(safe_path(ws, rel), dst)
+        status, out, results = run_tests(tmp / "original", timeout_s, tests=test_files)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    failed = sorted(t for t, r in results.items() if r == "failed")
+    errored = sorted(t for t, r in results.items() if r in ("error", "crashed"))
+    if failed:
+        return {"status": "proven", "detail": f"{len(failed)} new test(s) fail an assertion on the original code and "
+                                              f"pass on the candidate", "failing_on_original": failed[:50]}
+    if errored or status == "error":
+        return {"status": "invalid", "detail": "the new test could not run on the original code (import error, broken "
+                                               "fixture or an exception other than a failed assertion), so it proves "
+                                               "nothing", "output": out[-800:]}
+    return {"status": "not_failing", "detail": "the new test also passes on the original code, so it does not "
+                                               "reproduce the bug"}
 
 
 class PreviewError(Exception):
@@ -275,27 +390,12 @@ def merge_to_prod(ws: Path, changed: list[str]) -> None:
         src, dst = safe_path(ws, rel), safe_path(prod, rel)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
-    _app_cache.clear()
 
 
 # ----------------------------------------------------------------- service API
 
-def service_client():
-    """In-process HTTP client for the prod service API (read-only DB connection)."""
-    from fastapi.testclient import TestClient
-
-    prod = ensure_prod()
-    key = str(prod)
-    with _import_lock:
-        if key not in _app_cache:
-            for name in [m for m in sys.modules if m == "collections_app" or m.startswith("collections_app.")]:
-                del sys.modules[name]
-            sys.path.insert(0, str(prod))
-            try:
-                api = importlib.import_module("collections_app.api")
-                app = api.create_app(db_path=prod / "data" / "collections.db",
-                                     settings_path=prod / "config" / "settings.json")
-            finally:
-                sys.path.remove(str(prod))
-            _app_cache[key] = TestClient(app)
-        return _app_cache[key]
+def service_get(path: str, params: dict) -> dict:
+    """One GET against the production service. Like previews, it runs in the isolated subprocess on a copy of the
+    data: service code is code merged from AI-written fixes, so it never runs inside the server process, which holds
+    the model API key."""
+    return preview_api(ensure_prod(), path, params)

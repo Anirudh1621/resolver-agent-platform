@@ -56,7 +56,10 @@ def specs() -> list[dict]:
 
 def allowed(t: Tool) -> bool:
     if t.risk == "sandbox_write" and not config.settings.autofix_enabled:
-        return False
+        # The example seed script may build its fixed fix attempts even where autofix is off (public mode); a model
+        # turn never runs inside trusted_execution(), so the model still cannot reach these tools.
+        from resolver import sandbox
+        return sandbox.is_trusted()
     return True
 
 
@@ -77,7 +80,8 @@ def validate(schema: dict, args: dict, path: str = "") -> list[str]:
             py = _TYPES[t]
             if t == "integer" and isinstance(val, float) and val.is_integer():
                 args[key] = val = int(val)
-            if t == "number" and isinstance(val, bool) or not isinstance(val, py):
+            # bool is a subclass of int in Python: True must not pass as an id or an amount
+            if (t in ("integer", "number") and isinstance(val, bool)) or not isinstance(val, py):
                 errors.append(f"argument '{path}{key}' must be of type {t}")
                 continue
         if "enum" in prop and val not in prop["enum"]:

@@ -24,6 +24,17 @@ REGRESSION_TEST = {"path": "tests/test_dashboard_regression.py", "content": (
     "    assert collection_summary(conn, '2026-12-01')['total_collected'] == 1500\n")}
 
 
+def reproduce(ctx, date="2026-12-09"):
+    ok, out = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": date})
+    assert ok and json.loads(out)["status_code"] == 200
+
+
+def verify(ctx, attempt, date="2026-12-09"):
+    ok, out = run(ctx, "verify_fix", attempt_id=attempt, path="/dashboard/summary", params={"date": date})
+    assert ok, out
+    return json.loads(out)
+
+
 def classify_bug(ctx):
     ok, _ = run(ctx, "set_classification", category="bug", confidence=0.8, rationale="dashboard != ledger")
     assert ok
@@ -90,8 +101,8 @@ def test_partial_fix_fails_tests_and_pr_is_refused(new_case):
     ok, out = run(ctx, "run_tests", attempt_id=attempt)
     res = json.loads(out)
     assert res["status"] == "failed" and "test_by_channel_sums_to_total" in res["summary"]
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="t", description="d", verification="v")
-    assert not ok and "can only be opened" in out
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="t", description="d")
+    assert not ok and "repair request blocked" in out and "Tests for attempt #1 failed" in out
 
 
 def test_full_fix_pr_merge_deploys_and_validates(new_case, users):
@@ -101,16 +112,17 @@ def test_full_fix_pr_merge_deploys_and_validates(new_case, users):
     attempt = json.loads(out)["attempt_id"]
     ok, out = run(ctx, "run_tests", attempt_id=attempt)
     assert json.loads(out)["status"] == "passed", out
-    # the outcome must be checked on the attempt before a PR can be opened
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...",
-                  verification="not checked")
-    assert not ok and "check the outcome first" in out
-    ok, preview = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"}, attempt_id=attempt)
-    fixed_total = json.loads(preview)["body"]["total_collected"]
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...",
-                  verification=f"dashboard 2026-12-09 on attempt {attempt} = {fixed_total}; ledger = 317400.00")
-    assert ok
-    assert "## Outcome check" in db.q1("SELECT description FROM pull_requests")["description"]
+    assert json.loads(out)["regression_test"]["status"] == "proven"
+    # passing tests are not enough: the outcome must be verified on this attempt before a repair request
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...")
+    assert not ok and "has not been verified" in out
+    reproduce(ctx)
+    res = verify(ctx, attempt)
+    assert res["status"] == "passed" and res["mismatch_count"] == 0
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="...")
+    assert ok, out
+    body = db.q1("SELECT description FROM pull_requests")["description"]
+    assert "## Evidence recorded by the platform" in body and f"verification #{res['verification_id']}" in body
     ap = db.q1("SELECT * FROM approvals WHERE case_id=? AND kind='pr_merge'", (cid,))
     # production untouched until a human merges
     ok, api = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"})

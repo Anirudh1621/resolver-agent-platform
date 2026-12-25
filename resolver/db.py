@@ -144,6 +144,19 @@ CREATE TABLE IF NOT EXISTS faults (
     name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,
     enabled_at TEXT                   -- faults switch themselves off after FAULT_TTL_MINUTES
 );
+CREATE TABLE IF NOT EXISTS verifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, attempt_id INTEGER NOT NULL,
+    verifier TEXT NOT NULL,               -- which contract check ran (e.g. dashboard_vs_ledger) or 'none'
+    complaint TEXT NOT NULL DEFAULT '{}', -- {path, params}: the production request that showed the problem
+    candidate_hash TEXT NOT NULL,         -- fingerprint of the attempt's files when it was verified
+    snapshot_hash TEXT NOT NULL,          -- fingerprint of the production data + code it was compared on
+    status TEXT NOT NULL,                 -- passed | failed | unsupported | error
+    coverage TEXT NOT NULL DEFAULT '{}',  -- what was compared (days, portfolios, checks)
+    mismatches TEXT NOT NULL DEFAULT '[]',-- a few expected-vs-actual examples
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS embeddings (
     key TEXT PRIMARY KEY,             -- knowledge id or 'case:<id>'
     model TEXT NOT NULL, content_hash TEXT NOT NULL,
@@ -169,11 +182,13 @@ CREATE INDEX IF NOT EXISTS idx_decisions_case ON decisions(case_id);
 CREATE INDEX IF NOT EXISTS idx_conflicts_case ON conflicts(case_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_case ON feedback(case_id);
 CREATE INDEX IF NOT EXISTS idx_prd_versions_case ON prd_versions(case_id, version);
+CREATE INDEX IF NOT EXISTS idx_verifications_attempt ON verifications(attempt_id, id);
 """
 
 JSON_COLUMNS = {
     "classification", "facts", "open_questions", "participants", "meta", "details", "edits",
     "changed_files", "acceptance_criteria", "depends_on", "sections", "decisions",
+    "complaint", "coverage", "mismatches", "policy_refs", "regression",
 }
 
 _local = threading.local()
@@ -274,8 +289,21 @@ def update(table: str, key: str, key_value: Any, changes: dict) -> None:
 # Columns added after the first release. CREATE TABLE IF NOT EXISTS never alters an existing table, so databases
 # created by an older version get these with ALTER TABLE on startup (additive only: no data is rewritten).
 MIGRATIONS = {
-    "cases": {"retry_count": "INTEGER NOT NULL DEFAULT 0", "next_retry_at": "TEXT"},
+    "cases": {"retry_count": "INTEGER NOT NULL DEFAULT 0", "next_retry_at": "TEXT",
+              # requester confirmation (a requester's case stays awaiting_validation until they confirm)
+              "confirmed_at": "TEXT", "confirmed_by": "TEXT",
+              "is_example": "INTEGER NOT NULL DEFAULT 0"},      # labelled demo fixture, not real work
     "faults": {"enabled_at": "TEXT"},
+    # approvals are bound to the exact content that was reviewed; material changes invalidate them
+    "approvals": {"subject_hash": "TEXT", "subject_version": "INTEGER",
+                  "invalidated_at": "TEXT", "invalidated_reason": "TEXT"},
+    "decisions": {"evidence_message_id": "INTEGER", "domain": "TEXT NOT NULL DEFAULT 'product'",
+                  "policy_refs": "TEXT NOT NULL DEFAULT '[]'"},
+    "conflicts": {"domain": "TEXT NOT NULL DEFAULT 'product'", "policy_refs": "TEXT NOT NULL DEFAULT '[]'"},
+    "knowledge": {"meta": "TEXT NOT NULL DEFAULT '{}'"},  # front matter (owner, final_authority, controls)
+    "llm_calls": {"purpose": "TEXT", "attempts": "INTEGER NOT NULL DEFAULT 1"},                     # 'agent', 'fallback', 'fact_check', ...
+    # does the attempt's new test fail on the original code and pass on the candidate? (see tools_fix.run_tests)
+    "fix_attempts": {"regression": "TEXT NOT NULL DEFAULT '{}'"},
 }
 
 

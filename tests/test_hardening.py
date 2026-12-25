@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from conftest import run
-from test_bug_resolution import FULL_FIX, REGRESSION_TEST, classify_bug
+from test_bug_resolution import FULL_FIX, REGRESSION_TEST, classify_bug, reproduce, verify
 
 from resolver import config, db, knowledge, llm, sandbox, workflow
 from resolver.agent import orchestrator
@@ -34,9 +34,9 @@ def open_pr(new_case, text="The collection dashboard is showing incorrect number
     assert ok, out
     attempt = json.loads(out)["attempt_id"]
     assert json.loads(run(ctx, "run_tests", attempt_id=attempt)[1])["status"] == "passed"
-    assert run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"}, attempt_id=attempt)[0]
-    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="d",
-                  verification="dashboard 2026-12-09 on the attempt equals the ledger")
+    reproduce(ctx)
+    assert verify(ctx, attempt)["status"] == "passed"
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="Fix dashboard totals", description="d")
     assert ok, out
     return cid, ctx, db.q1("SELECT * FROM approvals WHERE case_id=? AND kind='pr_merge'", (cid,))
 
@@ -123,16 +123,13 @@ def test_concurrent_approvals_merge_exactly_once(new_case, users):
 
 
 def test_stale_pull_request_cannot_overwrite_a_newer_merge(new_case, users):
-    # PR B only touches a docstring, but it was prepared from the old code, which still has the bug.
-    docstring = [{"path": "collections_app/dashboard.py", "find": '"""Collection dashboard metrics.',
-                  "replace": '"""Collection dashboard metrics (reviewed).'}]
-    _, _, ap_b = open_pr(new_case, "Dashboard module docs need a review note", user="arjun", edits=docstring,
-                         new_files=[])
+    # PR B was verified against the code and data as they were before A merged: its evidence no longer holds.
+    _, _, ap_b = open_pr(new_case, "Dashboard totals look wrong to me as well", user="arjun")
     _, ctx_a, ap_a = open_pr(new_case)
     workflow.decide_approval(users["dev"], ap_a["id"], "approved", "fixes the totals", wake=False)
-    with pytest.raises(HTTPException) as err:  # merging B would silently restore the bug that A fixed
+    with pytest.raises(HTTPException) as err:  # merging B would overwrite A's merge with code checked on old data
         workflow.decide_approval(users["dev"], ap_b["id"], "approved", "", wake=False)
-    assert err.value.status_code == 409 and "production changed" in err.value.detail
+    assert err.value.status_code == 409 and "changed" in err.value.detail
     assert db.q1("SELECT status FROM approvals WHERE id=?", (ap_b["id"],))["status"] == "pending"
     ok, api = run(ctx_a, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"})
     ok, ledger = run(ctx_a, "query_database", sql="SELECT SUM(settled_amount) FROM finance_ledger WHERE business_date='2026-12-09'")
@@ -161,8 +158,9 @@ def test_approval_cannot_be_routed_to_a_role_that_cannot_decide_it(new_case):
 
 def test_concurrent_conflict_resolutions_apply_once(new_case, users):
     cid, ctx = new_case("We need AI suggestions for agents", user="arjun")
+    msg = db.q1("SELECT id FROM messages WHERE case_id=? AND author_type='user'", (cid,))["id"]
     did = json.loads(run(ctx, "record_decision", topic="scope", statement="all buckets", status="agreed",
-                         source_user="arjun")[1])["decision_id"]
+                         source_user="arjun", evidence_message_id=msg)[1])["decision_id"]
     cf = json.loads(run(ctx, "flag_conflict", decision_id=did, proposed_statement="exclude 90+ DPD", raised_by="neha",
                         rationale="legal risk")[1])["conflict_id"]
     barrier, outcomes = threading.Barrier(2), []
@@ -304,8 +302,12 @@ def test_fact_check_only_runs_after_fix_work(new_case):
 
 def test_knowledge_from_cases_follows_case_visibility(new_case, users):
     cid, ctx = new_case("Customers are not receiving WhatsApp messages")
-    ok, _ = run(ctx, "set_status", status="resolved", reason="done", resolution="Template 132001 re-approved")
+    ok, out = run(ctx, "set_status", status="resolved", reason="done", resolution="Template 132001 re-approved")
+    assert not ok and "only after they confirm" in out          # the requester confirms, not the agent
+    ok, _ = run(ctx, "set_status", status="awaiting_validation", reason="answer delivered",
+                resolution="Template 132001 re-approved")
     assert ok
+    workflow.confirm_resolution(users["riya"], cid, "works now", wake=False)
     workflow.give_feedback(users["riya"], cid, "response", "incorrect", comment="mention the template id", wake=False)
     with TestClient(app) as c:
         def ids(user, q="WhatsApp template"):
@@ -429,8 +431,13 @@ def test_fix_preview_exposes_a_partial_fix_that_passes_its_tests(new_case):
     attempt = json.loads(out)["attempt_id"]
     ok, out = run(ctx, "run_tests", attempt_id=attempt)
     result = json.loads(out)
-    assert result["status"] == "passed" and f"attempt_id={attempt}" in result["next_step"]
+    assert result["status"] == "passed" and result["regression_test"]["status"] == "missing"
     assert abs(_preview(ctx, attempt)["body"]["total_collected"] - _ledger(ctx)) > 1
+    reproduce(ctx)
+    res = verify(ctx, attempt)                      # the platform's own check catches it across all days
+    assert res["status"] == "failed" and res["coverage"]["passes"][0]["days_ok"] == 0 and res["examples"]
+    ok, out = run(ctx, "open_pull_request", attempt_id=attempt, title="t", description="d")
+    assert not ok and "repair request blocked" in out
 
 
 def test_fix_preview_reports_code_that_crashes(new_case):
@@ -461,14 +468,17 @@ def test_fix_preview_cannot_read_server_secrets(new_case, monkeypatch):
 def test_pull_request_needs_an_outcome_check_of_that_same_attempt(new_case):
     cid, ctx = new_case()
     classify_bug(ctx)
-    first = json.loads(run(ctx, "propose_fix", hypothesis="h1", root_cause="r", edits=FULL_FIX)[1])["attempt_id"]
-    second = json.loads(run(ctx, "propose_fix", hypothesis="h2", root_cause="r", edits=FULL_FIX)[1])["attempt_id"]
+    first = json.loads(run(ctx, "propose_fix", hypothesis="h1", root_cause="r", edits=FULL_FIX,
+                           new_files=[REGRESSION_TEST])[1])["attempt_id"]
+    second = json.loads(run(ctx, "propose_fix", hypothesis="h2", root_cause="r", edits=FULL_FIX,
+                            new_files=[REGRESSION_TEST])[1])["attempt_id"]
     for a in (first, second):
         assert json.loads(run(ctx, "run_tests", attempt_id=a)[1])["status"] == "passed"
-    _preview(ctx, first)  # checking attempt 1 says nothing about attempt 2
-    ok, out = run(ctx, "open_pull_request", attempt_id=second, title="t", description="d", verification="v")
-    assert not ok and f"attempt_id={second}" in out
-    ok, out = run(ctx, "open_pull_request", attempt_id=first, title="t", description="d", verification="ledger matches")
+    reproduce(ctx)
+    assert verify(ctx, first)["status"] == "passed"   # verifying attempt 1 says nothing about attempt 2
+    ok, out = run(ctx, "open_pull_request", attempt_id=second, title="t", description="d")
+    assert not ok and "attempt #2 has not been verified" in out
+    ok, out = run(ctx, "open_pull_request", attempt_id=first, title="t", description="d")
     assert ok, out
 
 

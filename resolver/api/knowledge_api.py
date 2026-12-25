@@ -26,8 +26,8 @@ def search_knowledge(q: str = "", kind: str = "", user=User):
     if not q.strip():
         rows = db.q("SELECT * FROM knowledge ORDER BY kind, id")
         return [_summary(r) for r in rows if (not kinds or r["kind"] in kinds) and visible_knowledge(user, r)]
-    # rank a wider set, then drop what this user may not see
-    return [r for r in knowledge.search(q, kinds, k=40) if visible_knowledge(user, r)][:12]
+    # what this user may not see is removed before ranking, so it cannot shape the results either
+    return knowledge.search(q, kinds, k=12, allow=lambda r: visible_knowledge(user, r))
 
 
 @router.get("/{item_id}")
@@ -36,7 +36,7 @@ def knowledge_item(item_id: str, user=User):
     if not row or not visible_knowledge(user, row):
         raise HTTPException(404, "no such knowledge item")
     supersedes = db.q("SELECT id, title, kind, source FROM knowledge WHERE superseded_by=?", (item_id,))
-    related = [r for r in knowledge.search(f"{row['title']} {row['content'][:600]}", k=12, use_semantic=False)
-               if r["id"] != item_id and visible_knowledge(user, r)][:4]
+    related = [r for r in knowledge.search(f"{row['title']} {row['content'][:600]}", k=5, use_semantic=False,
+                                           allow=lambda r: visible_knowledge(user, r)) if r["id"] != item_id][:4]
     return {**row, "supersedes": [{"id": s["id"], "title": s["title"]} for s in supersedes if visible_knowledge(user, s)],
             "related": related, "words": len(row["content"].split())}

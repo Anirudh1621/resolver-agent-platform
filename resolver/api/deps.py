@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from resolver import auth, db
+from resolver import access, auth, db
 
 User = Depends(auth.current_user)
 
@@ -12,19 +12,7 @@ User = Depends(auth.current_user)
 def visible_knowledge(user: dict, row: dict) -> bool:
     """Knowledge derived from a case (resolved-case summaries, lessons from feedback) quotes that case, so a
     requester only sees it for cases they may view. Policies, docs, past bugs and PRDs are organisation-wide."""
-    if auth.staff(user):
-        return True
-    source = row.get("source") or ""
-    case_id = None
-    if source.startswith("case:"):
-        case_id = int(source[5:]) if source[5:].isdigit() else None
-    elif source.startswith("feedback:"):
-        fb = db.q1("SELECT case_id FROM feedback WHERE id=?", (source[9:],))
-        case_id = fb["case_id"] if fb else None
-    elif row.get("kind") not in ("case_resolution", "lesson"):
-        return True
-    case = db.get_case(case_id) if case_id else None
-    return bool(case and auth.can_view_case(user, case))
+    return access.user_may_see_knowledge(user, row)
 
 
 def visible_case(case_id: int, user: dict) -> dict:

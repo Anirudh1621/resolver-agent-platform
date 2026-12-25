@@ -42,7 +42,9 @@ def test_overview_and_analytics_reflect_recorded_work(client, users, new_case):
                             "completion_tokens": 50, "latency_ms": 900, "cost_usd": 0, "ok": 1, "error": None})
     db.audit("turn.start", {"trigger": "new_case"}, case_id=cid, turn_id="t1")
     db.audit("turn.end", {"steps": 3}, case_id=cid, turn_id="t1")
-    run(ctx, "set_status", status="resolved", reason="fixed", resolution="Merged PR-1; numbers match the ledger")
+    run(ctx, "set_status", status="awaiting_validation", reason="fix merged",
+        resolution="Merged PR-1; numbers match the ledger")
+    workflow.confirm_resolution(users["riya"], cid, "matches finance now", wake=False)
 
     ov = client.get("/api/overview", headers=h("priya")).json()
     assert ov["counts"]["resolved"] == 1 and ov["outcomes"]["autonomous_rate"] == 1.0

@@ -13,6 +13,7 @@ Retrieval is hybrid and runs in pure Python (no vector database, no extra infras
 `score` stays a TF-IDF cosine in [0, 1] (adjusted for authority/status): it is comparable across queries, so the
 callers' relevance thresholds keep their meaning. `relevance` is the fused score normalised to the best hit.
 """
+import json
 import math
 import re
 from collections import Counter
@@ -140,6 +141,7 @@ def load_knowledge_base(kb_dir: Path | None = None) -> int:
             "authority": int(meta.get("authority", AUTHORITY.get(kind, 2))),
             "status": meta.get("status", "active"), "superseded_by": meta.get("superseded_by"),
             "updated_at": meta.get("updated", db.now()[:10]),
+            "meta": json.dumps(meta),
         })
         count += 1
     return count
@@ -153,12 +155,16 @@ def add_item(item_id: str, kind: str, title: str, content: str, source: str) -> 
 
 # ------------------------------------------------------------------ search
 
-def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic: bool = True) -> list[dict]:
+def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic: bool = True,
+           allow=None) -> list[dict]:
+    """Hybrid search. `allow(row) -> bool` removes items the reader may not see *before* ranking (see access.py)."""
     if db.fault_enabled("kb_unavailable"):
         raise RuntimeError("knowledge store unavailable (injected fault)")
     rows = db.q("SELECT * FROM knowledge")
     if kinds:
         rows = [r for r in rows if r["kind"] in kinds]
+    if allow is not None:
+        rows = [r for r in rows if allow(r)]
     if not rows or not query.strip():
         return []
     by_id = {r["id"]: r for r in rows}
@@ -204,11 +210,19 @@ def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic:
     return results[:k]
 
 
-def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4) -> list[dict]:
+def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4, allow=None,
+                  hidden: str = "drop") -> list[dict]:
     """Duplicate / recurring-issue detection. Similarity is TF-IDF cosine over each case's request, summary and
     resolution, so the threshold is stable and explainable; `likely_duplicate` marks strong matches and
-    `matched_terms` shows why. The agent still decides (mark_duplicate) and must explain its reasoning."""
-    cases = db.q("SELECT id, title, description, summary, status, classification, resolution FROM cases")
+    `matched_terms` shows why. The agent still decides (mark_duplicate) and must explain its reasoning.
+
+    `allow(case) -> bool` says which cases the reader may see. Others are dropped (`hidden='drop'`), or listed
+    without any of their content (`hidden='redact'`: id, status and similarity only) so the agent can still link a
+    duplicate without learning, or repeating, what another requester wrote."""
+    cases = db.q("SELECT id, title, description, summary, status, classification, resolution, requester_id, "
+                 "participants FROM cases")
+    if allow is not None and hidden == "drop":
+        cases = [c for c in cases if c["id"] == exclude_case_id or allow(c)]
     docs = [(str(c["id"]), f"{c['title']} {c['description']} {c['summary']} {c['resolution']}")
             for c in cases if c["id"] != exclude_case_id]
     if not docs:
@@ -222,6 +236,11 @@ def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4) -> 
         if score < 0.12:
             continue
         c = by_id[cid]
+        if allow is not None and not allow(c):  # hidden == 'redact'
+            out.append({"case_id": c["id"], "confidential": True, "status": c["status"], "score": round(score, 3),
+                        "likely_duplicate": score >= DUPLICATE_THRESHOLD,
+                        "note": "another requester's case: its details are confidential"})
+            continue
         out.append({"case_id": c["id"], "title": c["title"], "status": c["status"],
                     "category": (c["classification"] or {}).get("category"), "score": round(score, 3),
                     "likely_duplicate": score >= DUPLICATE_THRESHOLD,

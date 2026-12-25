@@ -10,8 +10,10 @@ multi-stakeholder cases while nothing agreed is ever lost (it lives in the struc
 """
 import json
 
-from resolver import config, db, knowledge
+from resolver import access, config, db, knowledge
 from resolver.agent.prompts import SYSTEM_PROMPT
+from resolver.agent.tools_fix import repair_gate
+from resolver.agent.tools_investigation import evidence_coverage
 from resolver.agent.tools_product import PRD_SECTIONS, REQUIRED_FOR_APPROVAL, decisions, get_prd
 
 
@@ -72,11 +74,17 @@ def render_case_file(case_id: int) -> str:
             if prd["sections"].get(s):
                 lines.append(f"### {s}\n{prd['sections'][s][:600]}")
 
+    if cls.get("category") == "bug":
+        cov = evidence_coverage(case_id)
+        lines.append("\n## Evidence consulted\n" + "\n".join(f"- [{'x' if used else ' '}] {name}" for name, used in cov.items()))
     attempts = db.q("SELECT id, attempt_no, hypothesis, test_status, changed_files FROM fix_attempts WHERE case_id=? ORDER BY id", (case_id,))
     if attempts:
         lines.append(f"\n## Fix attempts (max {config.settings.max_fix_attempts})")
         for a in attempts:
-            lines.append(f"- attempt_id={a['id']} #{a['attempt_no']} tests={a['test_status']} files={a['changed_files']}: {a['hypothesis'][:200]}")
+            gate = repair_gate(a["id"])
+            lines.append(f"- attempt_id={a['id']} #{a['attempt_no']} tests={a['test_status']} regression_test={gate['regression']} "
+                         f"outcome={gate['verification']} files={a['changed_files']}: {a['hypothesis'][:200]}"
+                         + ("" if gate["ok"] else f"\n  repair request blocked: {gate['reason'][:220]}"))
     for title, sql, fmt in [
         ("Pull requests", "SELECT * FROM pull_requests WHERE case_id=?",
          lambda r: f"PR-{r['id']} [{r['status']}] {r['title']}" + (f" (review: {r['review_comment']})" if r["review_comment"] else "")),
@@ -93,9 +101,12 @@ def render_case_file(case_id: int) -> str:
             lines.append(f"\n## {title}\n" + "\n".join(f"- {fmt(r)}" for r in rows))
 
     # Retrieval-augmented context: done deterministically every turn (cheap) so the model starts informed.
+    # Everything here can end up in a reply that every viewer of this case reads, so other cases' material is
+    # filtered by the case's audience before ranking (resolver/access.py).
     query = f"{case['title']} {case['description']} {case['summary']}"
+    allow_kb = access.knowledge_filter_for_case(case_id)
     try:
-        kb = knowledge.search(query, k=4)
+        kb = knowledge.search(query, k=4, allow=allow_kb)
     except Exception as e:  # degrade gracefully
         kb = []
         lines.append(f"\n(knowledge store unavailable: {e})")
@@ -105,16 +116,13 @@ def render_case_file(case_id: int) -> str:
             flag = f" [SUPERSEDED by {k['superseded_by']}]" if k["status"] != "active" else ""
             lines.append(f"- {k['id']} ({k['kind']}, authority {k['authority']}, updated {k['updated']}){flag}: "
                          f"{k['title']} :: {k['content'][:260].replace(chr(10), ' ')}")
-    sim = knowledge.similar_cases(query, exclude_case_id=case_id, k=3)
+    sim = knowledge.similar_cases(query, exclude_case_id=case_id, k=3, allow=access.case_filter_for_case(case_id),
+                                  hidden="redact")
     if sim:
         lines.append("\n## Similar cases (check whether this is a duplicate or a recurrence before investigating)\n"
-                     + "\n".join(f"- case #{s['case_id']} [{s['status']}, {s['category']}] {s['title']} "
-                                 f"(similarity {s['score']}{', LIKELY DUPLICATE' if s['likely_duplicate'] else ''}; "
-                                 f"shared terms: {', '.join(s['matched_terms'][:6])})"
-                                 + (f" -> resolved as: {s['resolution'][:160]}" if s["resolution"] else "")
-                                 for s in sim))
+                     + "\n".join(_similar_line(s) for s in sim))
     try:
-        lessons = [l for l in knowledge.search(query, kinds=["lesson"], k=3) if l["score"] >= 0.08]
+        lessons = [l for l in knowledge.search(query, kinds=["lesson"], k=3, allow=allow_kb) if l["score"] >= 0.08]
     except Exception:
         lessons = []
     if lessons:
@@ -122,6 +130,17 @@ def render_case_file(case_id: int) -> str:
                      + "\n".join(f"- {l['content'][:400]}" for l in lessons))
     lines.append("\n## People\n" + "\n".join(f"- {u['id']}: {u['name']}, {u['title']} (role {u['role']})" for u in users.values()))
     return "\n".join(lines)
+
+
+def _similar_line(s: dict) -> str:
+    dup = ", LIKELY DUPLICATE" if s["likely_duplicate"] else ""
+    if s.get("confidential"):
+        return (f"- case #{s['case_id']} [{s['status']}] (similarity {s['score']}{dup}): another requester's case. Its "
+                f"details are confidential: never describe it to the people on this case. You may link it with "
+                f"mark_duplicate if the evidence shows the same problem.")
+    return (f"- case #{s['case_id']} [{s['status']}, {s['category']}] {s['title']} (similarity {s['score']}{dup}; "
+            f"shared terms: {', '.join(s['matched_terms'][:6])})"
+            + (f" -> resolved as: {s['resolution'][:160]}" if s["resolution"] else ""))
 
 
 def _speaker(m: dict, users: dict) -> str:
@@ -137,8 +156,8 @@ def build_messages(case_id: int) -> list[dict]:
     for m in msgs:
         if m["author_type"] == "agent":
             role, text = "assistant", m["content"]
-        elif m["author_type"] == "user":
-            role, text = "user", f"[{_speaker(m, users)} at {m['created_at']}]\n{m['content']}"
+        elif m["author_type"] == "user":  # the message id lets the agent cite it as evidence (record_decision)
+            role, text = "user", f"[msg #{m['id']} from {_speaker(m, users)} at {m['created_at']}]\n{m['content']}"
         else:
             role, text = "user", f"[SYSTEM EVENT at {m['created_at']}] {m['content']}"
         if convo and convo[-1]["role"] == role:  # merge consecutive same-role messages (provider compatibility)

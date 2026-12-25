@@ -38,6 +38,10 @@ def expect(code_for: dict, user: str) -> int:
     return code_for.get(user, code_for.get("*"))
 
 
+def first_message(cid):
+    return db.q1("SELECT id FROM messages WHERE case_id=? AND author_type='user' ORDER BY id", (cid,))["id"]
+
+
 @pytest.mark.parametrize("user", ROLES)
 def test_case_reads(client, users, user):
     cid, ctx = make_case(users)
@@ -61,7 +65,7 @@ def test_case_actions(client, users, user):
     assert client.post(f"/api/cases/{cid}/participants", json={"text": "arjun"},
                        headers=h(user)).status_code == (200 if user in STAFF else 403)
     cid, _ = make_case(users)
-    assert client.post(f"/api/cases/{cid}/close", json={"text": "done"},
+    assert client.post(f"/api/cases/{cid}/close", json={"text": "handled by the finance team"},
                        headers=h(user)).status_code == expect({"priya": 200, "dev": 200, "admin": 200, "*": 403}, user)
 
 
@@ -73,7 +77,8 @@ def test_ticket_conflict_and_approval_actions(client, users, user):
     assert client.patch(f"/api/tickets/{tid}", json={"status": "in_progress"},
                         headers=h(user)).status_code == expect({"priya": 200, "dev": 200, "admin": 200, "*": 403}, user)
 
-    did = json.loads(run(ctx, "record_decision", topic="scope", statement="all", status="agreed", source_user="riya")[1])["decision_id"]
+    did = json.loads(run(ctx, "record_decision", topic="scope", statement="all", status="agreed", source_user="riya",
+                          evidence_message_id=first_message(cid))[1])["decision_id"]
     cf = json.loads(run(ctx, "flag_conflict", decision_id=did, proposed_statement="some", raised_by="neha",
                         rationale="r")[1])["conflict_id"]
     assert client.post(f"/api/conflicts/{cf}/resolve", json={"outcome": "keep_existing"},
@@ -103,7 +108,8 @@ def test_operations_and_admin_endpoints(client, users, user):
 def test_inboxes_only_show_what_the_role_may_act_on(client, users, user):
     cid, ctx = make_case(users)
     run(ctx, "request_approval", kind="compliance_review", summary="calling window")
-    did = json.loads(run(ctx, "record_decision", topic="scope", statement="all", status="agreed", source_user="riya")[1])["decision_id"]
+    did = json.loads(run(ctx, "record_decision", topic="scope", statement="all", status="agreed", source_user="riya",
+                          evidence_message_id=first_message(cid))[1])["decision_id"]
     run(ctx, "flag_conflict", decision_id=did, proposed_statement="some", raised_by="neha", rationale="r")
     approvals = client.get("/api/approvals", headers=h(user)).json()
     assert bool(approvals) == (user in ("kavita", "admin"))

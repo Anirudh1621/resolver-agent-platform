@@ -2,10 +2,10 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 
-from resolver import auth, db, knowledge, metrics, workflow
+from resolver import access, auth, db, knowledge, metrics, workflow
 from resolver.agent import orchestrator
 from resolver.agent.context import render_case_file
-from resolver.agent.tools_product import PRD_SECTIONS, decisions, get_prd
+from resolver.agent.tools_product import PRD_SECTIONS, decisions, get_prd, prd_approval_state
 from resolver.api.deps import FeedbackIn, OptionalTextIn, TextIn, User, visible_case
 
 router = APIRouter(prefix="/api/cases", tags=["cases"])
@@ -14,6 +14,7 @@ router = APIRouter(prefix="/api/cases", tags=["cases"])
 @router.get("")
 def list_cases(user=User):
     rows = db.q("SELECT c.id, c.title, c.status, c.requester_id, c.participants, c.classification, c.priority, c.busy, "
+                "c.is_example, "
                 "c.needs_human, c.pending_retry, c.last_error, c.duplicate_of, c.summary, c.created_at, c.updated_at, "
                 "(SELECT COUNT(*) FROM messages m WHERE m.case_id = c.id) AS message_count "
                 "FROM cases c ORDER BY c.updated_at DESC")
@@ -48,19 +49,47 @@ def get_case(case_id: int, user=User):
                              "ORDER BY version DESC", (case_id,)),
         "decisions": decisions(case_id),
         "conflicts": db.q("SELECT * FROM conflicts WHERE case_id=? ORDER BY id", (case_id,)),
-        "attempts": db.q("SELECT id, attempt_no, hypothesis, root_cause, changed_files, diff, base_attempt_id, test_status, "
-                         "test_output, created_at FROM fix_attempts WHERE case_id=? ORDER BY id", (case_id,)),
+        "attempts": [_attempt_view(a) for a in db.q(
+            "SELECT id, attempt_no, hypothesis, root_cause, changed_files, diff, base_attempt_id, test_status, test_output, "
+            "regression, created_at FROM fix_attempts WHERE case_id=? ORDER BY id", (case_id,))],
         "pull_requests": db.q("SELECT * FROM pull_requests WHERE case_id=? ORDER BY id", (case_id,)),
         "tickets": db.q("SELECT * FROM tickets WHERE case_id=? ORDER BY id", (case_id,)),
-        "approvals": db.q("SELECT * FROM approvals WHERE case_id=? ORDER BY id", (case_id,)),
+        "approvals": [{**a, "blockers": workflow.approval_blockers(a)}
+                      for a in db.q("SELECT * FROM approvals WHERE case_id=? ORDER BY id", (case_id,))],
+        "prd_approval": prd_approval_state(case_id),
+        "conflict_arbiters": {c["id"]: ("compliance" if c["domain"] == "compliance" else "pm")
+                              for c in db.q("SELECT id, domain FROM conflicts WHERE case_id=?", (case_id,))},
         "followups": db.q("SELECT * FROM followups WHERE case_id=? ORDER BY id", (case_id,)),
         "feedback": db.q("SELECT * FROM feedback WHERE case_id=? ORDER BY id", (case_id,)),
-        "activity": db.q("SELECT * FROM audit_log WHERE case_id=? ORDER BY id DESC LIMIT 400", (case_id,)),
+        "activity": [_activity_row(a, user) for a in
+                     db.q("SELECT * FROM audit_log WHERE case_id=? ORDER BY id DESC LIMIT 400", (case_id,))],
         "turns": turns,
-        "similar_cases": [s for s in knowledge.similar_cases(f"{case['title']} {case['description']}", case_id)
-                          if auth.can_view_case(user, db.get_case(s["case_id"]) or {"requester_id": None})],
+        "similar_cases": knowledge.similar_cases(f"{case['title']} {case['description']}", case_id,
+                                                 allow=access.case_filter_for_user(user)),
         "metrics": metrics.compute(case_id),
     }
+
+
+def _attempt_view(a: dict) -> dict:
+    """An attempt with the evidence a reviewer needs: tests, regression test, latest outcome verification, and the
+    platform's current verdict on whether a repair request may be opened from it (and why not)."""
+    from resolver.agent.tools_fix import latest_verification, repair_gate
+    v = latest_verification(a["id"])
+    gate = repair_gate(a["id"])
+    return {**a, "verification": v and {k: v[k] for k in ("id", "status", "summary", "coverage", "mismatches",
+                                                          "complaint", "verifier", "created_at")},
+            "gate": {"ok": gate["ok"], "reason": gate["reason"], "verification": gate.get("verification")}}
+
+
+# Tool results that list other cases or knowledge. Rows written by this version are already filtered for the case's
+# audience; rows written by older versions may not be, so requesters see that such a call happened, not its output.
+_CROSS_CASE_TOOLS = ("tool.find_similar_cases", "tool.search_knowledge", "tool.mark_duplicate")
+
+
+def _activity_row(row: dict, user: dict) -> dict:
+    if auth.staff(user) or row["action"] not in _CROSS_CASE_TOOLS or not isinstance(row.get("details"), dict):
+        return row
+    return {**row, "details": {**row["details"], "result": "(hidden: may list other people's cases)"}}
 
 
 @router.get("/{case_id}/context", response_class=PlainTextResponse)
@@ -103,6 +132,20 @@ def feedback(case_id: int, body: FeedbackIn, user=User):
 def close(case_id: int, body: OptionalTextIn, user=User):
     workflow.close_case(user, case_id, body.text)
     return {"ok": True}
+
+
+@router.post("/{case_id}/confirm")
+def confirm(case_id: int, body: OptionalTextIn, user=User):
+    """The requester confirms the delivered fix or answer solved their problem."""
+    visible_case(case_id, user)
+    return workflow.confirm_resolution(user, case_id, body.text)
+
+
+@router.post("/{case_id}/reopen")
+def reopen(case_id: int, body: TextIn, user=User):
+    """The problem is not solved: back to the agent, with what is still wrong."""
+    visible_case(case_id, user)
+    return workflow.reopen_case(user, case_id, body.text)
 
 
 # ------------------------------------------------------------------ PRD

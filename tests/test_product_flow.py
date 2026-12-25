@@ -7,24 +7,34 @@ from resolver import db, knowledge, workflow
 from resolver.agent.context import render_case_file
 
 SECTIONS = {
-    "problem_statement": "Agents spend ~25% of logged-in time on manual wrap-up notes.",
+    "problem_statement": "Agents spend ~25% of logged-in time on manual wrap-up notes [msg #{msg}].",
     "target_users": "Early and mid bucket calling agents (12).",
-    "goals_and_success_metrics": "Wrap-up time per connected call -40% (baseline 130s).",
+    "goals_and_success_metrics": "Wrap-up time per connected call -40% (suggested target).",
     "proposed_solution": "AI-drafted call summaries that agents confirm.",
     "acceptance_criteria": "- Draft appears within 5s of call end\n- Agent can edit before saving",
 }
 
 
+def first_message(cid):
+    return db.q1("SELECT id FROM messages WHERE case_id=? AND author_type='user' ORDER BY id", (cid,))["id"]
+
+
+def sections(cid):
+    return {k: v.replace("{msg}", str(first_message(cid))) for k, v in SECTIONS.items()}
+
+
 def test_prd_versioning_conflicts_and_approval(new_case, users):
     cid, ctx = new_case("We need AI to improve agent productivity.", user="arjun")
+    msg = first_message(cid)
     ok, out = run(ctx, "update_prd", sections={"problem_statement": "x"}, change_note="start")
     assert ok
     ok, out = run(ctx, "request_approval", kind="prd", summary="please approve")
     assert not ok and "missing required sections" in out
-    run(ctx, "update_prd", sections=SECTIONS, change_note="filled")
+    ok, out = run(ctx, "update_prd", sections=sections(cid), change_note="filled")
+    assert ok and "unsourced" not in out
 
     ok, out = run(ctx, "record_decision", topic="scope dpd buckets", statement="Include all DPD buckets",
-                  status="agreed", source_user="arjun")
+                  status="agreed", source_user="arjun", evidence_message_id=msg)
     assert ok
     ok, out = run(ctx, "record_decision", topic="scope_dpd_buckets", statement="Exclude 90+ DPD",
                   status="agreed", source_user="neha")
@@ -48,7 +58,7 @@ def test_prd_versioning_conflicts_and_approval(new_case, users):
 
     ok, out = run(ctx, "create_tickets", kind="engineering",
                   tickets=[{"title": "t", "description": "d", "acceptance_criteria": ["a"]}])
-    assert not ok and "approved PRD" in out
+    assert not ok and "valid, current PRD approval" in out
     ok, out = run(ctx, "request_approval", kind="prd", summary="approve v3")
     assert ok
     ap = db.q1("SELECT * FROM approvals WHERE case_id=? AND kind='prd'", (cid,))
@@ -115,17 +125,32 @@ def test_duplicate_detection_and_linking(new_case):
     assert sims and sims[0]["case_id"] == cid1
     ok, _ = run(ctx2, "mark_duplicate", original_case_id=cid1, rationale="same dashboard mismatch")
     assert ok
-    assert "neha" in db.get_case(cid1)["participants"] and db.get_case(cid2)["status"] == "duplicate"
+    assert db.get_case(cid2)["status"] == "duplicate" and db.get_case(cid2)["duplicate_of"] == cid1
+    # linking never shares another requester's case: staff decide that explicitly
+    assert "neha" not in db.get_case(cid1)["participants"]
+    assert db.q1("SELECT 1 FROM notifications WHERE recipient='role:pm' AND case_id=?", (cid1,))
 
 
-def test_resolution_guard_and_knowledge_capture(new_case):
+def test_resolution_guard_and_knowledge_capture(new_case, users):
     cid, ctx = new_case()
     run(ctx, "create_tickets", kind="config_change", tickets=[{"title": "revert", "description": "d", "acceptance_criteria": ["x"]}])
     ok, out = run(ctx, "set_status", status="resolved", reason="done", resolution="fixed")
     assert not ok and "TKT-" in out
     db.execute("UPDATE tickets SET status='done'")
     ok, out = run(ctx, "set_status", status="resolved", reason="done", resolution="Template reverted to v2")
-    assert ok
+    assert not ok and "only after they confirm" in out
+    run(ctx, "set_status", status="awaiting_validation", reason="delivered", resolution="Template reverted to v2")
+    ok, out = run(ctx, "set_status", status="resolved", reason="done", resolution="Template reverted to v2")
+    assert not ok and "has not confirmed" in out
+    early = first_message(cid)          # a message from before delivery is not a confirmation
+    ok, out = run(ctx, "set_status", status="resolved", reason="done", resolution="r", confirmation_message_id=early)
+    assert not ok and "sent after" in out
+    workflow.post_message(users["riya"], cid, "Yes, the numbers match now. Thanks!", wake=False)
+    msg = db.q1("SELECT MAX(id) AS id FROM messages WHERE case_id=? AND author_type='user'", (cid,))["id"]
+    ok, out = run(ctx, "set_status", status="resolved", reason="confirmed", resolution="Template reverted to v2",
+                  confirmation_message_id=msg)
+    assert ok, out
+    assert db.get_case(cid)["confirmed_by"] == "riya"
     assert db.q1("SELECT * FROM knowledge WHERE id=?", (f"CASE-{cid}",))
 
 
@@ -142,6 +167,10 @@ def test_requester_in_conversation_gets_a_reply_not_a_notification(new_case, use
     ok, out = run(ctx, "notify_stakeholder", recipient="arjun", message="What are the bottlenecks?")
     assert not ok and "reply" in out
     # Other people can still be brought in.
+    # Other people can be brought in, but sharing a requester's case with another requester is a staff action.
+    ok, out = run(ctx, "notify_stakeholder", recipient="neha", message="Please share the ops view.")
+    assert not ok and "cannot see this case" in out and "neha" not in db.get_case(cid)["participants"]
+    workflow.add_participant(users["priya"], cid, "neha")
     ok, out = run(ctx, "notify_stakeholder", recipient="neha", message="Please share the ops view.")
     assert ok and "neha" in db.get_case(cid)["participants"]
     # Once someone else spoke last, pinging the requester (e.g. after a merge) is allowed again.

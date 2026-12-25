@@ -12,7 +12,8 @@ def my_approvals(user=User):
     """Pending approvals assigned to the signed-in user's role (admins see all)."""
     rows = db.q("SELECT a.*, c.title AS case_title FROM approvals a JOIN cases c ON c.id=a.case_id "
                 "WHERE a.status='pending' ORDER BY a.id")
-    return [r for r in rows if user["role"] in (r["requested_role"], "admin")]
+    return [{**r, "blockers": workflow.approval_blockers(r)} for r in rows
+            if user["role"] in (r["requested_role"], "admin")]
 
 
 @router.get("/approvals/history")
@@ -32,8 +33,11 @@ def decide(approval_id: int, body: DecisionIn, user=User):
 def open_conflicts(user=User):
     if not auth.has_perm(user, "conflict.resolve"):
         return []
-    return db.q("SELECT f.*, c.title AS case_title FROM conflicts f JOIN cases c ON c.id=f.case_id "
+    rows = db.q("SELECT f.*, c.title AS case_title FROM conflicts f JOIN cases c ON c.id=f.case_id "
                 "WHERE f.status='open' ORDER BY f.id")
+    # Compliance has the final say on compliance conflicts: others see them, but cannot decide them.
+    return [{**r, "arbiter": "compliance" if r["domain"] == "compliance" else "pm",
+             "can_resolve": r["domain"] != "compliance" or user["role"] in ("compliance", "admin")} for r in rows]
 
 
 @router.post("/conflicts/{conflict_id}/resolve")

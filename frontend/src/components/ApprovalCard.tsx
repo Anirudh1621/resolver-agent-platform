@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, FileText, GitPullRequest, Scale, Settings2, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { Ban, Check, FileText, GitPullRequest, Scale, Settings2, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
@@ -23,6 +23,8 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
   const [comment, setComment] = useState("");
   const Icon = KIND_ICON[a.kind] ?? ShieldCheck;
   const mayDecide = a.status === "pending" && !!me && (me.role === a.requested_role || me.role === "admin");
+  // The server refuses to approve while these hold; rejecting stays possible (and is kept in the history).
+  const blockers = a.status === "pending" ? a.blockers ?? [] : [];
   const decide = useMutation({
     mutationFn: (d: "approved" | "rejected") => api.decide(a.id, d, comment),
     onSuccess: (_, d) => {
@@ -58,12 +60,19 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
               {humanize(a.status)} by {userName(a.decided_by)} {relativeTime(a.decided_at)}{a.comment ? `: “${a.comment}”` : ""}
             </p>
           )}
+          {blockers.length > 0 && (
+            <div className="mt-2 rounded-md border border-danger/30 bg-danger/[0.06] px-2.5 py-2 text-[12px]" role="note">
+              <p className="flex items-center gap-1.5 font-medium text-danger"><Ban className="size-3.5" /> Approval is blocked</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-fg-muted">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+            </div>
+          )}
           {mayDecide && (
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
               <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment for the record (optional)" className="flex-1"
                 aria-label={`Comment on AP-${a.id}`} />
               <div className="flex gap-2">
-                <Button variant="success" loading={decide.isPending && decide.variables === "approved"} onClick={() => decide.mutate("approved")}>
+                <Button variant="success" loading={decide.isPending && decide.variables === "approved"} onClick={() => decide.mutate("approved")}
+                  disabled={blockers.length > 0} title={blockers.length ? "Blocked: see the reasons above" : undefined}>
                   <Check /> Approve
                 </Button>
                 <Button variant="danger-ghost" loading={decide.isPending && decide.variables === "rejected"} onClick={() => decide.mutate("rejected")}>

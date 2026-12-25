@@ -1,8 +1,10 @@
+import { toast } from "sonner";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 import { CommandPalette } from "@/components/CommandPalette";
 import { NewCaseDialog } from "@/components/NewCaseDialog";
+import { usePublicMode } from "@/lib/hooks";
 import { ShellContext, type ShellApi } from "./shell-context";
 import { Sidebar } from "./Sidebar";
 
@@ -20,6 +22,7 @@ export function AppShell() {
   const [newCase, setNewCase] = useState<{ open: boolean; text: string }>({ open: false, text: "" });
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
+  const publicMode = usePublicMode();
 
   useEffect(() => setMobileNav(false), [location.pathname]);
   useEffect(() => {
@@ -45,10 +48,14 @@ export function AppShell() {
   };
 
   const api = useMemo<ShellApi>(() => ({
-    openNewCase: (text = "") => setNewCase({ open: true, text }),
+    openNewCase: (text = "") => {
+      if (publicMode) { toast.info("This public demo is read-only", { description: "Run Resolver locally to raise a request." }); return; }
+      setNewCase({ open: true, text });
+    },
+    canCreate: !publicMode,
     openPalette: () => setPalette(true),
     openMobileNav: () => setMobileNav(true),
-  }), []);
+  }), [publicMode]);
 
   return (
     <ShellContext.Provider value={api}>
@@ -67,6 +74,13 @@ export function AppShell() {
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {publicMode && (
+            <div role="status" className="shrink-0 border-b border-warning/30 bg-warning/[0.08] px-4 py-1.5 text-center text-[12px] text-fg">
+              <span className="font-medium">Read-only public demo</span>
+              <span className="hidden sm:inline"> with labelled synthetic examples: changes, agent turns and code execution are switched off. Run Resolver locally for the full workflow.</span>
+              <span className="sm:hidden">: examples only, changes are off.</span>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

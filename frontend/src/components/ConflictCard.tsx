@@ -15,7 +15,7 @@ import type { Conflict } from "@/lib/types";
 type Outcome = "keep_existing" | "accept_new" | "custom";
 
 export function ConflictCard({ conflict: c, showCase }: { conflict: Conflict; showCase?: boolean }) {
-  const { can, userName } = useSession();
+  const { can, me, userName } = useSession();
   const qc = useQueryClient();
   const [choice, setChoice] = useState<Outcome | null>(null);
   const [statement, setStatement] = useState("");
@@ -31,6 +31,9 @@ export function ConflictCard({ conflict: c, showCase }: { conflict: Conflict; sh
     onError: (e: Error) => toast.error("Could not resolve", { description: e.message }),
   });
   const open = c.status === "open";
+  // Compliance has the final say on compliance-domain conflicts; the server enforces the same rule.
+  const arbiter = c.arbiter ?? (c.domain === "compliance" ? "compliance" : "pm");
+  const mayResolve = c.can_resolve ?? (can("conflict.resolve") && (arbiter !== "compliance" || me?.role === "compliance" || me?.role === "admin"));
 
   return (
     <Card className={open ? "border-warning/40 p-3.5" : "p-3.5"}>
@@ -38,6 +41,7 @@ export function ConflictCard({ conflict: c, showCase }: { conflict: Conflict; sh
         <Scale className="size-4 text-warning" />
         <span className="text-[13px] font-semibold">CF-{c.id} · conflicts with agreed decision D-{c.decision_id}</span>
         <Badge tone={open ? "warning" : "success"} dot>{open ? "Open" : "Resolved"}</Badge>
+        {arbiter === "compliance" && <Badge tone="violet">Compliance decides</Badge>}
         <span className="text-[12px] text-fg-subtle">
           {relativeTime(c.created_at)}
           {showCase && <> · <Link to={`/cases/${c.case_id}`} className="hover:text-fg">#{c.case_id} {c.case_title}</Link></>}
@@ -60,15 +64,17 @@ export function ConflictCard({ conflict: c, showCase }: { conflict: Conflict; sh
           <span className="font-medium text-success">Resolved by {userName(c.resolved_by)}:</span> {c.resolution}
         </p>
       )}
-      {open && can("conflict.resolve") && (
+      {open && mayResolve && (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" onClick={() => setChoice("keep_existing")}>Keep agreed</Button>
           <Button size="sm" onClick={() => setChoice("accept_new")}>Accept new</Button>
           <Button size="sm" variant="ghost" onClick={() => setChoice("custom")}>Write a resolution…</Button>
         </div>
       )}
-      {open && !can("conflict.resolve") && (
-        <p className="mt-3 text-[12px] text-fg-subtle">A product manager or compliance officer arbitrates. PRD approval stays blocked until then.</p>
+      {open && !mayResolve && (
+        <p className="mt-3 text-[12px] text-fg-subtle">
+          {arbiter === "compliance" ? "A compliance policy applies, so the compliance officer has the final say." : "A product manager arbitrates."} PRD approval and engineering tickets stay blocked until then.
+        </p>
       )}
       <Dialog open={!!choice} onOpenChange={(o) => !o && setChoice(null)}>
         <DialogContent

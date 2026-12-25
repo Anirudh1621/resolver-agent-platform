@@ -8,6 +8,8 @@ const PAGES = [
   { name: "overview", path: "/" },
   { name: "case conversation", path: `/cases/${CASE.bugWithPr}` },
   { name: "case fix tab", path: `/cases/${CASE.bugWithPr}?tab=fix` },
+  { name: "case fix tab, blocked repair", path: `/cases/${CASE.incompleteFix}?tab=fix` },
+  { name: "case awaiting confirmation", path: `/cases/${CASE.awaitingConfirmation}` },
   { name: "case PRD tab", path: `/cases/${CASE.prdForApproval}?tab=prd` },
   { name: "tickets", path: "/tickets" },
   { name: "knowledge", path: "/knowledge?q=calling%20hours" },

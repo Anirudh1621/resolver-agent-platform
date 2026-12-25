@@ -20,7 +20,7 @@ import { CategoryBadge, PriorityIcon, StatusBadge } from "@/components/StatusBad
 import { Button } from "@/components/ui/button";
 import { Segmented, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/controls";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Tooltip } from "@/components/ui/overlay";
-import { EmptyState, Kbd, Skeleton } from "@/components/ui/primitives";
+import { Badge, EmptyState, Kbd, Skeleton } from "@/components/ui/primitives";
 import { api, ApiError, downloadText } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { isTyping, safeStorage, useDocumentTitle, useMediaQuery } from "@/lib/hooks";
@@ -74,6 +74,7 @@ function CaseHeader({ detail, left, right }: { detail: CaseDetail; left?: React.
           <PriorityIcon priority={c.priority} />
           <span className="font-mono text-[12px] text-fg-subtle">#{c.id}</span>
           <h1 className="min-w-0 truncate text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{c.title}</h1>
+          {!!c.is_example && <Badge tone="violet" title="Seeded example to show the workflow, not real work">Example</Badge>}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
           <StatusBadge status={c.status} />
@@ -126,7 +127,7 @@ function NoCaseSelected({ count }: { count: number }) {
     <EmptyState className="h-full" icon={<FolderSearch />} title={count ? "Select a case" : "No cases yet"}
       description={count ? "Pick a case on the left to open its conversation, the agent's activity and any fixes, PRDs or tickets." : "Describe a problem or an idea in plain language. Resolver works out what kind of request it is and takes it from there."}
       action={<div className="flex flex-col items-center gap-3">
-        <Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>
+        {shell.canCreate && <Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>}
         <span className="hidden text-[11.5px] text-fg-subtle lg:block"><Kbd>[</Kbd> toggles the case list, <Kbd>]</Kbd> the inspector</span>
       </div>} />
   );
@@ -239,7 +240,7 @@ export default function Cases() {
     <>
       <PageHeader
         title={<Breadcrumb items={caseId ? [<Link key="c" to="/cases" className="hover:text-fg">Cases</Link>, `#${caseId}`] : ["Cases"]} />}
-        actions={<Button size="sm" variant="primary" onClick={() => shell.openNewCase()} className="hidden sm:inline-flex"><Plus /> New request</Button>} />
+        actions={shell.canCreate && <Button size="sm" variant="primary" onClick={() => shell.openNewCase()} className="hidden sm:inline-flex"><Plus /> New request</Button>} />
       {desktop ? <DesktopWorkspace caseId={caseId} /> : <MobileWorkspace caseId={caseId} />}
     </>
   );

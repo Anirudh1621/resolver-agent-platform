@@ -33,6 +33,8 @@ export interface CaseSummary {
   created_at: string;
   updated_at: string;
   message_count: number;
+  /** Seeded, labelled example (not real work). */
+  is_example?: number;
 }
 
 export interface ClassificationEntry {
@@ -73,6 +75,10 @@ export interface CaseRecord {
   /** When the next automatic retry of a failed turn is due; null when retries are paused (configuration error). */
   next_retry_at?: string | null;
   retry_count?: number;
+  /** Set when the requester confirmed the delivered fix or answer solved their problem. */
+  confirmed_at?: string | null;
+  confirmed_by?: string | null;
+  is_example?: number;
   created_at: string;
   updated_at: string;
 }
@@ -83,7 +89,8 @@ export interface Message {
   author_type: "user" | "agent" | "event";
   author_id: string | null;
   content: string;
-  meta: { turn_id?: string; steps?: number };
+  /** `scripted` marks agent-side messages written by a setup script (examples, browser-test fixtures), not a model. */
+  meta: { turn_id?: string; steps?: number; scripted?: "example" | "test_fixture" };
   created_at: string;
 }
 
@@ -132,6 +139,34 @@ export interface FixAttempt {
   base_attempt_id: number | null;
   test_status: "not_run" | "passed" | "failed" | "error";
   test_output: string;
+  /** Does the attempt's new test fail on the original code (proving the bug) and pass on the candidate? */
+  regression?: { status?: "proven" | "not_failing" | "invalid" | "missing" | "not_run"; detail?: string; failing_on_original?: string[] };
+  /** The latest recorded outcome verification of this attempt (independent reference, all days and segments). */
+  verification?: Verification | null;
+  /** Whether the platform would open a repair request from this attempt now, and why not. */
+  gate?: { ok: boolean; reason: string; verification?: string };
+  created_at: string;
+}
+
+export interface VerificationPass {
+  name: string;
+  days_ok: number;
+  days_total: number;
+  combos_ok: number;
+  combos_total: number;
+  mismatches: number;
+}
+
+export interface Verification {
+  id: number;
+  status: "passed" | "failed" | "error" | "unsupported";
+  summary: string;
+  verifier: string;
+  complaint: { path: string; params: Record<string, string> } | null;
+  coverage: { passes?: VerificationPass[]; checks?: string[]; unrelated_requests?: number; unrelated_changed?: number } | null;
+  /** Examples of remaining differences: a day/portfolio field (expected vs actual), or an unrelated request that changed. */
+  mismatches: { date?: string; portfolio?: string; field?: string; expected?: unknown; actual?: unknown; pass?: string;
+    request?: string }[] | null;
   created_at: string;
 }
 
@@ -180,6 +215,8 @@ export interface Approval {
   created_at: string;
   decided_at: string | null;
   case_title?: string;
+  /** Why approving would be refused right now (stale content, open conflicts, failed repair evidence). */
+  blockers?: string[];
 }
 
 export interface Decision {
@@ -209,6 +246,19 @@ export interface Conflict {
   resolved_at: string | null;
   created_at: string;
   case_title?: string;
+  /** 'compliance' when a compliance policy or officer is involved: then only compliance (or admin) decides. */
+  domain?: "product" | "compliance";
+  arbiter?: "pm" | "compliance";
+  can_resolve?: boolean;
+}
+
+export interface PrdApprovalState {
+  valid: boolean;
+  reason: string;
+  approval_id: number | null;
+  pending_approval_id: number | null;
+  open_conflicts: string[];
+  prd_version: number | null;
 }
 
 export interface Prd {
@@ -253,6 +303,8 @@ export interface FeedbackEntry {
 
 export interface SimilarCase {
   case_id: number;
+  /** Absent for a case the viewer may not see (listed as confidential: id, status and similarity only). */
+  confidential?: boolean;
   title: string;
   status: string;
   category: Category | null;
@@ -290,6 +342,8 @@ export interface CaseDetail {
   turns: Turn[];
   similar_cases: SimilarCase[];
   metrics: Metrics;
+  prd_approval?: PrdApprovalState;
+  conflict_arbiters?: Record<string, "pm" | "compliance">;
 }
 
 export interface Notification {
@@ -468,7 +522,12 @@ export interface Fault {
 export interface Health {
   ok: boolean;
   uptime_s: number;
-  llm: { provider: string; model: string; configured: boolean; base_url: string };
+  llm: { provider: string; model: string; configured: boolean; base_url: string; fallback_model?: string | null;
+    budget?: { calls: number; call_budget: number | null; tokens: number; token_budget: number | null; exhausted: boolean } };
   autofix_enabled: boolean;
   embeddings: boolean;
+  /** Read-only public demo: every change is refused by the server. */
+  public_mode?: boolean;
+  limits?: { writes_per_minute: number | null; agent_concurrency: number };
+  background_workers?: boolean;
 }

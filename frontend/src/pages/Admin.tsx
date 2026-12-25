@@ -283,7 +283,8 @@ function AuditTab() {
 function DemoTab() {
   const { can } = useSession();
   const qc = useQueryClient();
-  const faults = useQuery({ queryKey: ["faults"], queryFn: api.faults });
+  // The fault list is admin-only on the server too (faults.manage), so other roles do not request it.
+  const faults = useQuery({ queryKey: ["faults"], queryFn: api.faults, enabled: can("faults.manage"), retry: false });
   const [hours, setHours] = useState("24");
   const toggle = useMutation({
     mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) => api.setFault(name, enabled),
@@ -306,7 +307,7 @@ function DemoTab() {
       <Card className="lg:row-span-2">
         <CardHeader icon={<ShieldAlert />} title="Fault injection" description="Break things on purpose and watch the agent degrade gracefully: retries, honest errors and escalation instead of guessing. Faults switch themselves off after a while, so a demo is never left broken." />
         <div className="divide-y divide-border border-t border-border">
-          {faults.data?.map((f) => (
+          {!can("faults.manage") ? null : faults.data?.map((f) => (
             <label key={f.name} className={cn("flex items-start gap-3 px-4 py-3", admin && "cursor-pointer")}>
               <div className="min-w-0 flex-1">
                 <p className="font-mono text-[12.5px] font-medium">{f.name}</p>
@@ -319,7 +320,7 @@ function DemoTab() {
             </label>
           )) ?? <Skeleton className="m-4 h-48" />}
         </div>
-        {!admin && <p className="px-4 py-3 text-[12px] text-fg-subtle">Read-only: only the administrator can toggle faults.</p>}
+        {!admin && <p className="px-4 py-3 text-[12px] text-fg-subtle">Only the administrator can view and toggle faults.</p>}
       </Card>
       <Card>
         <CardHeader icon={<AlarmClock />} title="Run follow-ups now" description="Fires due follow-ups, approval reminders and agent retries. Optionally pretend time has passed." />

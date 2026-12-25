@@ -57,6 +57,8 @@ export const api = {
   feedback: (id: number, body: { target: string; verdict: string; correction?: string; comment?: string }) =>
     post(`/api/cases/${id}/feedback`, body),
   close: (id: number, text: string) => post(`/api/cases/${id}/close`, { text }),
+  confirm: (id: number, text = "") => post<{ ok: boolean; status: string }>(`/api/cases/${id}/confirm`, { text }),
+  reopen: (id: number, text: string) => post<{ ok: boolean; status: string }>(`/api/cases/${id}/reopen`, { text }),
   caseContext: (id: number) => request<string>(`/api/cases/${id}/context`),
   caseReport: (id: number) => request<string>(`/api/cases/${id}/report.md`),
   prdMarkdown: (id: number) => request<string>(`/api/cases/${id}/prd.md`),

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowDown, Bell, CircleDot, Clock3, Copy as CopyIcon, GitMerge, Info, RotateCw, Scale, SendHorizonal, ShieldCheck,
-  Sparkles, TriangleAlert, UserPlus, Wrench, type LucideIcon,
+  AlertTriangle, ArrowDown, Bell, CheckCircle2, CircleDot, Clock3, Copy as CopyIcon, Eye, GitMerge, Info, RotateCcw, RotateCw, Scale,
+  SendHorizonal, ShieldCheck, Sparkles, TriangleAlert, UserPlus, Wrench, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { Tooltip } from "@/components/ui/overlay";
 import { Avatar, Badge, Kbd, Spinner } from "@/components/ui/primitives";
 import { api } from "@/lib/api";
 import { absoluteTime, clockTime, eventText, relativeTime, ROLE_LABEL } from "@/lib/format";
+import { usePublicMode } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
 import type { CaseDetail, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -34,6 +35,56 @@ function eventIcon(text: string): { icon: LucideIcon; tone: string } {
   return { icon: Info, tone: "text-fg-subtle" };
 }
 
+/** The requester decides whether the delivered fix or answer solved the problem: confirm (resolves the case) or
+ *  reopen with what is still wrong. Staff can also reopen a resolved or closed case. */
+function ValidationPanel({ detail }: { detail: CaseDetail }) {
+  const c = detail.case;
+  const { me, can, userName } = useSession();
+  const qc = useQueryClient();
+  const [reason, setReason] = useState("");
+  const [reopening, setReopening] = useState(false);
+  const isRequester = !!me && (me.id === c.requester_id || me.role === "admin");
+  const done = () => { setReason(""); setReopening(false); qc.invalidateQueries({ queryKey: ["case", c.id] }); qc.invalidateQueries({ queryKey: ["cases"] }); };
+  const confirm = useMutation({
+    mutationFn: () => api.confirm(c.id),
+    onSuccess: () => { toast.success("Thanks, the case is resolved"); done(); },
+    onError: (e: Error) => toast.error("Could not confirm", { description: e.message }),
+  });
+  const reopen = useMutation({
+    mutationFn: () => api.reopen(c.id, reason.trim()),
+    onSuccess: () => { toast.success("Case reopened", { description: "Resolver picks it up with what you wrote." }); done(); },
+    onError: (e: Error) => toast.error("Could not reopen", { description: e.message }),
+  });
+  const awaiting = c.status === "awaiting_validation" && isRequester;
+  const reopenable = ["resolved", "closed"].includes(c.status) && can("case.message") && !!me;
+  if (!awaiting && !reopenable) return null;
+  return (
+    <div className="mx-4 mb-2 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 py-2.5 text-[12.5px] md:mx-6" role="region" aria-label="Confirm the outcome">
+      {awaiting ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-fg"><span className="font-medium">Did this solve your problem?</span> The case is resolved only when you confirm.</p>
+          <Button size="sm" variant="success" loading={confirm.isPending} onClick={() => confirm.mutate()}><CheckCircle2 /> Yes, it's solved</Button>
+          <Button size="sm" variant="secondary" onClick={() => setReopening((o) => !o)} aria-expanded={reopening}><RotateCcw /> No, still a problem</Button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 text-fg-muted">This case is {c.status}{c.confirmed_by ? ` (confirmed by ${userName(c.confirmed_by)})` : ""}. Still seeing the problem?</p>
+          <Button size="sm" variant="secondary" onClick={() => setReopening((o) => !o)} aria-expanded={reopening}><RotateCcw /> Reopen</Button>
+        </div>
+      )}
+      {reopening && (
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <label htmlFor={`reopen-${c.id}`} className="sr-only">What is still wrong?</label>
+          <textarea id={`reopen-${c.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={20000}
+            placeholder="What is still wrong? (required)"
+            className="min-h-[36px] flex-1 resize-y rounded-md border border-border bg-surface px-2 py-1.5 text-[13px] text-fg outline-none focus:border-accent/50" />
+          <Button size="sm" variant="primary" disabled={!reason.trim()} loading={reopen.isPending} onClick={() => reopen.mutate()}>Reopen case</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EventRow({ m }: { m: Message }) {
   const [open, setOpen] = useState(false);
   const { icon: Icon, tone } = eventIcon(m.content);
@@ -52,7 +103,7 @@ function EventRow({ m }: { m: Message }) {
   );
 }
 
-function MessageRow({ m }: { m: Message }) {
+function MessageRow({ m, example }: { m: Message; example?: boolean }) {
   const { userById } = useSession();
   const agent = m.author_type === "agent";
   const author = agent ? null : userById(m.author_id);
@@ -63,7 +114,11 @@ function MessageRow({ m }: { m: Message }) {
       <div className="min-w-0 flex-1">
         <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-[13px] font-semibold text-fg">{agent ? "Resolver" : author?.name ?? m.author_id}</span>
-          {agent ? <Badge tone="accent">AI agent</Badge> : author && <span className="text-[12px] text-fg-subtle">{author.title} · {ROLE_LABEL[author.role]}</span>}
+          {agent ? (m.meta?.scripted === "test_fixture"
+            ? <Badge tone="violet" title="Written by the browser-test seed script, not by a model">Test fixture, no model</Badge>
+            : example || m.meta?.scripted === "example"
+              ? <Badge tone="violet" title="Written by the setup script to show the workflow, not by a model">Example, no model</Badge>
+              : <Badge tone="accent">AI agent</Badge>) : author && <span className="text-[12px] text-fg-subtle">{author.title} · {ROLE_LABEL[author.role]}</span>}
           <Tooltip content={absoluteTime(m.created_at)}>
             <time className="text-[11.5px] text-fg-subtle" dateTime={m.created_at}>{relativeTime(m.created_at)}</time>
           </Tooltip>
@@ -192,6 +247,7 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
     if (body && !send.isPending) send.mutate(body);
   };
   const chips = useMemo(() => suggestions(detail, me?.id), [detail, me?.id]);
+  const publicMode = usePublicMode();
 
   // auto-size the composer
   useLayoutEffect(() => {
@@ -204,7 +260,7 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-surface">
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto py-3" aria-label="Conversation">
-        {detail.messages.map((m) => (m.author_type === "event" ? <EventRow key={m.id} m={m} /> : <MessageRow key={m.id} m={m} />))}
+        {detail.messages.map((m) => (m.author_type === "event" ? <EventRow key={m.id} m={m} /> : <MessageRow key={m.id} m={m} example={!!detail.case.is_example} />))}
         {!!c.busy && <WorkingIndicator detail={detail} />}
       </div>
 
@@ -231,6 +287,13 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
         </div>
       )}
 
+      {!publicMode && <ValidationPanel detail={detail} />}
+
+      {publicMode ? (
+        <div className="flex items-center gap-2 border-t border-border bg-surface px-4 py-3 text-[12.5px] text-fg-muted md:px-6">
+          <Eye className="size-4 shrink-0" /> Read-only public demo: replies are disabled. Run Resolver locally to talk to the agent.
+        </div>
+      ) : (
       <div className="border-t border-border bg-surface px-3 pb-3 pt-2 md:px-5">
         <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
           {chips.map((s) => (
@@ -259,6 +322,7 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
           <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd><Kbd>Enter</Kbd> new line · drafts are kept per case
         </p>
       </div>
+      )}
     </div>
   );
 }

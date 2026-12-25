@@ -72,18 +72,22 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
       <div className={cn("space-y-1 px-2 pb-2", collapsed && !mobile && "flex flex-col items-center")}>
         {collapsed && !mobile ? (
           <>
-            <Tooltip content="New request" side="right">
-              <Button variant="primary" size="icon" onClick={() => shell.openNewCase()} aria-label="New request"><Plus /></Button>
-            </Tooltip>
+            {shell.canCreate && (
+              <Tooltip content="New request" side="right">
+                <Button variant="primary" size="icon" onClick={() => shell.openNewCase()} aria-label="New request"><Plus /></Button>
+              </Tooltip>
+            )}
             <Tooltip content="Search (Ctrl K)" side="right">
               <Button variant="ghost" size="icon" onClick={shell.openPalette} aria-label="Search"><Search /></Button>
             </Tooltip>
           </>
         ) : (
           <>
-            <Button variant="primary" className="w-full justify-start" onClick={() => { shell.openNewCase(); onNavigate?.(); }}>
-              <Plus /> New request
-            </Button>
+            {shell.canCreate && (
+              <Button variant="primary" className="w-full justify-start" onClick={() => { shell.openNewCase(); onNavigate?.(); }}>
+                <Plus /> New request
+              </Button>
+            )}
             <button onClick={() => { shell.openPalette(); onNavigate?.(); }}
               className="flex h-8 w-full items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-[13px] text-fg-subtle shadow-soft hover:border-border-strong">
               <Search className="size-[15px]" />

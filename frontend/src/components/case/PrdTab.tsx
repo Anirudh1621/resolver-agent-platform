@@ -101,7 +101,16 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
             );
           })}
         </div>
-        <p className="mt-2 text-[11.5px] text-fg-subtle">{filled.length} of {detail.prd_sections.length} sections written · required sections must be complete and conflicts resolved before approval.</p>
+        <p className="mt-2 text-[11.5px] text-fg-subtle">{filled.length} of {detail.prd_sections.length} sections written · required sections must be complete, numbers sourced and conflicts resolved before approval.</p>
+        {detail.prd_approval && (
+          <p className={cn("mt-2 rounded-md px-2.5 py-1.5 text-[12px]", detail.prd_approval.valid ? "bg-success/[0.07] text-success" : "bg-surface-2 text-fg-muted")}>
+            {detail.prd_approval.valid
+              ? <>Engineering tickets allowed: {detail.prd_approval.reason}, and it covers exactly the current content.</>
+              : <><span className="font-medium text-fg">No valid approval for the current content:</span> {detail.prd_approval.reason}
+                {detail.prd_approval.open_conflicts.length > 0 && <> · open conflicts {detail.prd_approval.open_conflicts.join(", ")}</>}
+                . Engineering tickets stay blocked until it is approved again.</>}
+          </p>
+        )}
       </Card>
 
       {!!openConflicts.length && (

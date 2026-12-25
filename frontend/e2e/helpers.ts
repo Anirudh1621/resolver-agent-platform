@@ -11,4 +11,4 @@ export async function openAs(page: Page, user: string, path = "/", theme: "dark"
 }
 
 /** The seeded cases (e2e/seed.py), by the order they are created. */
-export const CASE = { bugWithPr: 1, prdForApproval: 2, conflict: 3, compliance: 4, tickets: 5 } as const;
+export const CASE = { bugWithPr: 1, prdForApproval: 2, conflict: 3, compliance: 4, tickets: 5, incompleteFix: 6, awaitingConfirmation: 7 } as const;

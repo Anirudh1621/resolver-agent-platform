@@ -57,7 +57,7 @@ export function ActivityRow({ a, showCase = true }: { a: AuditEntry; showCase?: 
       <div className="min-w-0 flex-1">
         <p className="truncate text-[13px] text-fg">{meta.label(a)}</p>
         <p className="truncate text-[12px] text-fg-subtle">
-          {a.actor_type === "agent" ? "Resolver" : a.actor_id ? userName(a.actor_id) : "System"}
+          {a.actor_type === "agent" ? "Resolver" : a.actor_id === "example-setup" ? "Example setup" : a.actor_id ? userName(a.actor_id) : "System"}
           {showCase && a.case_id != null && (
             <> · <Link to={`/cases/${a.case_id}`} className="hover:text-fg">#{a.case_id} {a.case_title}</Link></>
           )}
@@ -98,7 +98,7 @@ export default function Overview() {
 
   return (
     <>
-      <PageHeader title="Overview" actions={<Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>} />
+      <PageHeader title="Overview" actions={shell.canCreate && <Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>} />
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1280px] space-y-5 px-4 py-6 md:px-6">
           <section className="flex flex-wrap items-end justify-between gap-4">
@@ -171,7 +171,7 @@ export default function Overview() {
                     </Link>
                   )) : (
                     <EmptyState icon={<Inbox />} title="No cases yet" description="Describe a problem in plain language and Resolver takes it from there."
-                      action={<Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>} />
+                      action={shell.canCreate && <Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>} />
                   )}
                 </div>
               </Card>

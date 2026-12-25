@@ -52,6 +52,9 @@ export default defineConfig({
       LLM_MIN_INTERVAL_S: "0",
       LLM_TIMEOUT_S: "3",
       EMBEDDINGS_ENABLED: "false",
+      DEMO_EXAMPLES: "false",
+      PUBLIC_MODE: "false",
+      RATE_LIMIT_WRITES_PER_MINUTE: "0",
     },
   },
 });

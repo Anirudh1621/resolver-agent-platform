@@ -30,9 +30,12 @@ function CloseCase({ caseId }: { caseId: number }) {
         <DialogContent title={`Close case #${caseId}?`} description="Closing stops all agent work and follow-ups. The full history stays available."
           footer={<>
             <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button variant="danger" loading={close.isPending} onClick={() => close.mutate()}>Close case</Button>
+            <Button variant="danger" loading={close.isPending} disabled={note.trim().length < 5} onClick={() => close.mutate()}>Close case</Button>
           </>}>
-          <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Closing note (optional, shared with participants)" rows={3} maxLength={5000} />
+          <label htmlFor={`close-${caseId}`} className="mb-1 block text-[12.5px] font-medium">Reason (required, shown to everyone on the case)</label>
+          <Textarea id={`close-${caseId}`} value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={5000}
+            placeholder="e.g. Handled directly by the finance team; no product change needed." />
+          {note.trim().length > 0 && note.trim().length < 5 && <p className="mt-1 text-[11.5px] text-danger">Write at least a few words.</p>}
         </DialogContent>
       </Dialog>
     </>

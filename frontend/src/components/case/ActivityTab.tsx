@@ -107,9 +107,9 @@ function TurnCard({ turn, events, defaultOpen }: { turn: Turn; events: AuditEntr
         <button onClick={() => setOpen(!open)} aria-expanded={open} className="w-full px-3 py-2.5 text-left hover:bg-surface-2/60">
           <div className="flex items-center gap-2">
             <Cpu className="size-3.5 text-accent" />
-            <span className="text-[13px] font-medium text-fg">Agent turn</span>
+            <span className="text-[13px] font-medium text-fg">{turn.turn_id === "demo-seed" ? "Example setup script (no model)" : "Agent turn"}</span>
             <span className="text-[12px] text-fg-subtle">· {TRIGGER_LABEL[turn.trigger ?? ""] ?? humanize(turn.trigger)}</span>
-            <Badge tone={TURN_TONE[turn.status]} dot className="ml-auto">{humanize(turn.status)}</Badge>
+            {turn.turn_id !== "demo-seed" && <Badge tone={TURN_TONE[turn.status]} dot className="ml-auto">{humanize(turn.status)}</Badge>}
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
             <span className="flex items-center gap-1"><Clock3 className="size-3" />{clockTime(turn.started_at)}</span>
@@ -159,7 +159,7 @@ function HumanEvent({ a }: { a: AuditEntry }) {
       <div className="flex items-start gap-2 rounded-md px-2 py-1.5 text-[12.5px]">
         <UserRound className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
         <span className="min-w-0 flex-1 text-fg-muted">
-          <b className="font-medium text-fg">{a.actor_type === "user" ? userName(a.actor_id) : "System"}</b> · {a.action} {summary}
+          <b className="font-medium text-fg">{a.actor_type === "user" ? userName(a.actor_id) : a.actor_id === "example-setup" ? "Example setup" : "System"}</b> · {a.action} {summary}
         </span>
         <span className="shrink-0 text-[11px] text-fg-subtle">{relativeTime(a.ts)}</span>
       </div>

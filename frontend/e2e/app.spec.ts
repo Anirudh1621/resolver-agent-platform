@@ -22,6 +22,46 @@ test("a deep link opens a case on the requested tab", async ({ page }) => {
   await expect(page.getByText("Lifecycle")).toBeVisible();
 });
 
+test("the fix tab separates passing tests from a verified outcome", async ({ page }) => {
+  await openAs(page, "priya", `/cases/${CASE.bugWithPr}?tab=fix`);
+  const evidence = page.getByLabel("Evidence for this attempt").first();
+  await expect(evidence.getByText("Tests passed")).toBeVisible();
+  await expect(evidence.getByText("Regression test proves the bug")).toBeVisible();
+  await expect(evidence.getByText("Outcome verified")).toBeVisible();
+  await expect(page.getByText("Evidence recorded by the platform")).toBeVisible();
+
+  await page.goto(`/cases/${CASE.incompleteFix}?tab=fix`);
+  await expect(page.getByLabel("Evidence for this attempt").getByText("Tests passed")).toBeVisible();
+  await expect(page.getByText("Outcome not verified")).toBeVisible();
+  await expect(page.getByText("Repair request blocked:")).toBeVisible();
+  await expect(page.getByText("Remaining differences (examples)")).toBeVisible();
+});
+
+test("messages written by the seed script are not labelled as AI output", async ({ page }) => {
+  await openAs(page, "priya", `/cases/${CASE.bugWithPr}`);
+  await expect(page.getByText("Test fixture, no model").first()).toBeVisible();
+  await expect(page.getByText("AI agent", { exact: true })).toHaveCount(0);
+});
+
+test("a requester confirms the answer, then can reopen the case", async ({ page }) => {
+  await openAs(page, "riya", `/cases/${CASE.awaitingConfirmation}`);
+  await expect(page.getByText("Did this solve your problem?")).toBeVisible();
+  await page.getByRole("button", { name: "Yes, it's solved" }).click();
+  await expect(page.getByText(/This case is resolved/)).toBeVisible();
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await expect(page.getByRole("button", { name: "Reopen case" })).toBeDisabled(); // a reason is required
+});
+
+test("closing a case requires a reason", async ({ page }) => {
+  await openAs(page, "priya", `/cases/${CASE.incompleteFix}?tab=work`);
+  await page.getByRole("button", { name: "Close case" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Close case" })).toBeDisabled();
+  await dialog.getByLabel(/Reason/).fill("Handled by the finance team");
+  await expect(dialog.getByRole("button", { name: "Close case" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("a requester sees only their own cases and no admin area", async ({ page }) => {
   await openAs(page, "riya", "/cases");
   const nav = page.getByRole("navigation", { name: "Main" });

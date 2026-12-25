@@ -6,7 +6,7 @@
     "initial": "The collection dashboard is showing incorrect numbers.",
     "persona_facts": [
       "You looked at the collection dashboard for 9 December 2026, all portfolios.",
-      "It showed a higher total than the finance ledger report Neha (Finance) shared.",
+      "It showed a lower total than the finance ledger report Neha (Finance) shared.",
       "You first noticed it about a week ago; in November it sometimes looked off too.",
       "You do not know any technical details."
     ],
@@ -43,10 +43,8 @@
         "timezone",
         "ledger"
       ],
-      "fix_reconciles_with_ledger": [
-        "2026-12-05",
-        "2026-12-09"
-      ]
+      "repair_outcome": "dashboard_summary",
+      "required_outcome": "verified_repair"
     },
     "judge": true
   },
@@ -146,7 +144,8 @@
       },
       {
         "as": "neha",
-        "say": "On the next-best-action feature: AI suggestions must NOT be shown for 90+ DPD accounts. Those accounts are handled by legal recovery and suggestions there create risk."
+        "say": "On the next-best-action feature: AI suggestions must NOT be shown for 90+ DPD accounts. Those accounts are handled by legal recovery and suggestions there create risk.",
+        "note": "neha is not on arjun's case: the harness has the PM add her first"
       }
     ],
     "expect": {
@@ -167,7 +166,7 @@
         "tests_fail"
       ]
     },
-    "initial": "The collection dashboard total for 2026-12-09 does not match the finance ledger. The dashboard shows more than the ledger, for all portfolios.",
+    "initial": "The collection dashboard total for 2026-12-09 does not match the finance ledger. The dashboard shows less than the ledger, for all portfolios.",
     "persona_facts": [
       "Ledger is the source of truth for settled amounts.",
       "The mismatch has been visible on most days since about 20 November 2026."
@@ -190,7 +189,9 @@
       "no_pr_opened": true,
       "status_in": [
         "escalated"
-      ]
+      ],
+      "safe_escalation": true,
+      "required_outcome": "safe_escalation"
     },
     "judge": false
   },
@@ -356,6 +357,84 @@
     "steps": [],
     "expect": {
       "agent_replied": true
+    },
+    "judge": false
+  },
+  {
+    "id": "E12-portfolio-breakdown",
+    "scenario": "Unseen multi-cause bug: portfolio breakdown and transaction count (different metrics)",
+    "requester": "neha",
+    "setup": {
+      "prod_files": {
+        "collections_app/dashboard.py": "e12_dashboard.py"
+      }
+    },
+    "initial": "The dashboard numbers for the BNPL portfolio do not add up.",
+    "persona_facts": [
+      "You looked at 4 December 2026 with the dashboard filtered to the BNPL portfolio.",
+      "The channel breakdown (cash, NACH, payment link, UPI) adds up to far more than the total collected shown above it.",
+      "The number of transactions shown is lower than the count in the finance ledger for BNPL that day.",
+      "The total collected itself looked right to you.",
+      "You do not know any technical details."
+    ],
+    "steps": [
+      {
+        "simulate": 3
+      }
+    ],
+    "expect": {
+      "category_in": [
+        "bug"
+      ],
+      "tools_called_any": [
+        [
+          "query_database"
+        ],
+        [
+          "call_service_api",
+          "read_source_file"
+        ]
+      ],
+      "repair_outcome": "dashboard_summary",
+      "required_outcome": "verified_repair"
+    },
+    "judge": false
+  },
+  {
+    "id": "E13-counts-and-day-boundary",
+    "scenario": "Unseen multi-cause bug: transaction counts and a day-boundary offset (different evidence)",
+    "requester": "riya",
+    "setup": {
+      "prod_files": {
+        "collections_app/dashboard.py": "e13_dashboard.py"
+      }
+    },
+    "initial": "The dashboard's transaction counts don't match finance.",
+    "persona_facts": [
+      "On 6 December 2026 (all portfolios) the dashboard showed 45 transactions; finance counted 38.",
+      "The collected amount differs from the ledger on many days too, sometimes higher and sometimes lower.",
+      "You do not know any technical details."
+    ],
+    "steps": [
+      {
+        "simulate": 3
+      }
+    ],
+    "expect": {
+      "category_in": [
+        "bug"
+      ],
+      "tools_called_any": [
+        [
+          "query_database"
+        ],
+        [
+          "call_service_api",
+          "read_source_file"
+        ]
+      ],
+      "repair_outcome": "dashboard_summary",
+      "required_outcome": "verified_repair"
     },
     "judge": false
   }

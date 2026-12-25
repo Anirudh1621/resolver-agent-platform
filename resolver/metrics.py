@@ -31,6 +31,16 @@ def _scope(case_ids: list[int] | None, column: str = "case_id") -> tuple[str, tu
     return f"WHERE {column} IN ({','.join('?' * len(case_ids))})", tuple(case_ids)
 
 
+def _without_examples(case_ids: list[int] | None) -> list[int] | None:
+    """Agent statistics leave out the seeded example cases: the setup script worked them, not the model."""
+    if not db.q1("SELECT 1 AS x FROM cases WHERE is_example=1 LIMIT 1"):
+        return case_ids
+    if case_ids is None:
+        return [r["id"] for r in db.q("SELECT id FROM cases WHERE COALESCE(is_example, 0)=0")]
+    examples = {r["id"] for r in db.q("SELECT id FROM cases WHERE is_example=1")}
+    return [i for i in case_ids if i not in examples]
+
+
 def _ts(s: str | None) -> datetime | None:
     if not s:
         return None
@@ -40,6 +50,8 @@ def _ts(s: str | None) -> datetime | None:
 def compute(case_id: int | None = None, case_ids: list[int] | None = None) -> dict:
     if case_id is not None:
         case_ids = [case_id]
+    else:
+        case_ids = _without_examples(case_ids)
     where, params = _scope(case_ids)
     calls = db.q(f"SELECT * FROM llm_calls {where}", params)
     ok_calls = [c for c in calls if c["ok"]]
@@ -121,6 +133,7 @@ def _bucket_key(ts: datetime, unit: str) -> str:
 
 
 def analytics(case_ids: list[int] | None = None) -> dict:
+    case_ids = _without_examples(case_ids)
     cwhere, cparams = _scope(case_ids, "id")
     cases = db.q(f"SELECT id, title, status, classification, created_at, updated_at FROM cases {cwhere}", cparams)
     where, params = _scope(case_ids)

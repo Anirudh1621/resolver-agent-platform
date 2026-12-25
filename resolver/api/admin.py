@@ -30,10 +30,15 @@ def seed_faults() -> None:
 def health():
     """Public liveness/readiness probe (no secrets: the API key is never returned)."""
     s = config.settings
-    return {"ok": True, "uptime_s": int(time.time() - STARTED),
+    from resolver.llm import guard
+    return {"ok": True, "uptime_s": int(time.time() - STARTED), "public_mode": s.public_mode,
             "llm": {"provider": s.llm_provider, "model": s.llm_model, "configured": s.llm_configured,
-                    "base_url": s.llm_base_url},
-            "autofix_enabled": s.autofix_enabled, "embeddings": embeddings.status()["enabled"]}
+                    "base_url": s.llm_base_url, "fallback_model": s.llm_fallback_model or None,
+                    "budget": guard.budget_status()},
+            "limits": {"writes_per_minute": s.rate_limit_writes_per_minute or None,
+                       "agent_concurrency": s.agent_concurrency},
+            "autofix_enabled": s.autofix_enabled, "embeddings": embeddings.status()["enabled"],
+            "background_workers": s.background_workers}
 
 
 @router.get("/users")
@@ -172,6 +177,7 @@ def audit(limit: int = 200, before_id: int | None = None, action: str = "", case
 
 @router.get("/admin/faults")
 def get_faults(user=User):
+    auth.require(user, "faults.manage")
     out = []
     for name, description in FAULTS.items():
         enabled = db.fault_enabled(name)  # also switches off a fault whose time is up

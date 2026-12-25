@@ -10,8 +10,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from resolver import __version__, web, workflow
-from resolver.api import admin, cases, hitl, insights, knowledge_api, stream
+from resolver import __version__, demo, web, workflow
+from resolver.api import admin, cases, hitl, insights, knowledge_api, limits, stream
 
 log = logging.getLogger("resolver.http")
 SECURITY_HEADERS = {
@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI):
     workflow.startup()
     admin.seed_faults()
     workflow.start_worker()
+    demo.seed_in_background()
     yield
 
 
@@ -42,7 +43,7 @@ async def observe(request: Request, call_next):
     rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
     started = time.perf_counter()
     try:
-        response = await call_next(request)
+        response = limits.public_mode_refusal(request) or limits.rate_limit_refusal(request) or await call_next(request)
     except Exception:  # unexpected server error: log with traceback, answer without internals
         log.exception("unhandled error rid=%s %s %s", rid, request.method, request.url.path)
         response = JSONResponse({"detail": "internal server error", "request_id": rid}, status_code=500)

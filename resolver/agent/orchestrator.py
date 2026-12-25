@@ -22,15 +22,15 @@ from resolver import config, db
 from resolver.agent import registry
 from resolver.agent import tools_case, tools_fix, tools_investigation, tools_product  # noqa: F401  (register tools)
 from resolver.agent.context import build_messages
-from resolver.llm import LLMError, LLMNotConfigured, get_llm
+from resolver.llm import LLMError, LLMNotConfigured, get_llm, guard
 
 _locks: dict[int, threading.Lock] = {}
 _locks_guard = threading.Lock()
-_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="agent")
+_executor = ThreadPoolExecutor(max_workers=config.settings.agent_concurrency, thread_name_prefix="agent")
 _inflight: set[Future] = set()  # background turns not finished yet (see wait_for_background_turns)
 _inflight_guard = threading.Lock()
 # Tools whose outcome the requester most needs reported exactly (tests, PRs, escalation).
-FIX_TOOLS = {"propose_fix", "run_tests", "open_pull_request", "escalate_to_engineering"}
+FIX_TOOLS = {"propose_fix", "run_tests", "verify_fix", "open_pull_request", "escalate_to_engineering"}
 MAX_BACKOFF_S = 3600
 
 
@@ -41,6 +41,8 @@ def _lock_for(case_id: int) -> threading.Lock:
 
 def submit_turn(case_id: int, trigger: str = "user_message"):
     """Run a turn in the background (API requests return immediately; the UI is told about changes over SSE)."""
+    if config.settings.public_mode:  # read-only demo: nothing may start the agent (the API refuses writes anyway)
+        return None
     db.update_case(case_id, pending_retry=1, busy=1)
     future = _executor.submit(run_turn, case_id, trigger)
     with _inflight_guard:
@@ -74,6 +76,8 @@ def _post_event_once(case_id: int, text: str) -> None:
 
 
 def run_turn(case_id: int, trigger: str = "user_message") -> None:
+    if config.settings.public_mode:
+        return
     lock = _lock_for(case_id)
     if not lock.acquire(blocking=False):
         db.update_case(case_id, pending_retry=1)  # the running turn will pick this up
@@ -116,15 +120,23 @@ def _after(seconds: float) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _log_llm(case_id, turn_id, model, resp=None, error=None, latency_ms=0):
+def _log_llm(case_id, turn_id, model, resp=None, error=None, latency_ms=0, purpose="agent"):
+    """One row per model call, with the model that actually answered and every HTTP attempt it took."""
     s = config.settings
     pt = resp.prompt_tokens if resp else 0
     ct = resp.completion_tokens if resp else 0
     cost = pt / 1e6 * s.cost_per_mtok_in + ct / 1e6 * s.cost_per_mtok_out
+    fallback_from = (resp.extra or {}).get("fallback_from") if resp else None
+    attempts = resp.attempts if resp else getattr(error, "attempts", 1)
     db.insert("llm_calls", {"ts": db.now(), "case_id": case_id, "turn_id": turn_id, "model": model,
                             "prompt_tokens": pt, "completion_tokens": ct,
                             "latency_ms": resp.latency_ms if resp else latency_ms, "cost_usd": cost,
-                            "ok": int(error is None), "error": error})
+                            "ok": int(error is None), "error": str(error) if error is not None else None,
+                            "purpose": f"{purpose}:fallback" if fallback_from else purpose, "attempts": attempts})
+    if fallback_from:
+        db.audit("llm.fallback_used", {"primary": fallback_from, "answered_by": model, "purpose": purpose,
+                                       "primary_error": resp.extra.get("primary_error")}, case_id=case_id,
+                 turn_id=turn_id)
 
 
 def _canonical(call) -> str:
@@ -145,10 +157,17 @@ def _is_tool_call_text(text: str) -> bool:
 
 def _work_facts(case_id: int) -> str:
     """Ground truth from the database: what was actually tested, opened, merged and escalated."""
-    attempts = db.q("SELECT attempt_no, test_status FROM fix_attempts WHERE case_id=? ORDER BY attempt_no", (case_id,))
+    attempts = db.q("SELECT id, attempt_no, test_status, regression FROM fix_attempts WHERE case_id=? ORDER BY attempt_no",
+                    (case_id,))
     prs = db.q("SELECT id, status FROM pull_requests WHERE case_id=?", (case_id,))
     escalations = db.q("SELECT id, status FROM tickets WHERE case_id=? AND kind='bug_escalation'", (case_id,))
-    lines = [f"- Fix attempt #{a['attempt_no']}: tests {a['test_status']}" for a in attempts] or ["- No fix attempts."]
+    lines = []
+    for a in attempts:
+        v = db.q1("SELECT status, summary FROM verifications WHERE attempt_id=? ORDER BY id DESC", (a["id"],))
+        lines.append(f"- Fix attempt #{a['attempt_no']}: tests {a['test_status']}; regression test "
+                     f"{(a['regression'] or {}).get('status', 'not_run').replace('_', ' ')}; outcome "
+                     + (f"verification {v['status']} ({v['summary'][:160]})" if v else "not verified"))
+    lines = lines or ["- No fix attempts."]
     lines += [f"- PR-{p['id']}: {p['status']}" + (" (deployed to production)" if p["status"] == "merged" else
                                                    " (NOT deployed)") for p in prs] \
         or ["- No pull request has been opened. Nothing was deployed."]
@@ -167,8 +186,12 @@ def _record_llm_failure(case_id: int, turn_id: str, error: LLMError, step: int) 
         db.update_case(case_id, last_error=str(error)[:500], pending_retry=1, retry_count=count,
                        next_retry_at=_after(delay))
         when = f"in about {round(delay / 60)} minute{'s' if round(delay / 60) != 1 else ''}" if delay >= 90 else "shortly"
-        _post_event_once(case_id, "I couldn't reach the AI model just now. Nothing is lost: your input is saved and any "
-                                  f"work already done is recorded. I'll retry automatically {when} (or use Retry).")
+        if getattr(error, "kind", None) == "budget":
+            _post_event_once(case_id, f"{error} Nothing is lost: your input is saved. I'll continue automatically "
+                                      f"{when}, when the budget frees up.")
+        else:
+            _post_event_once(case_id, "I couldn't reach the AI model just now. Nothing is lost: your input is saved and "
+                                      f"any work already done is recorded. I'll retry automatically {when} (or use Retry).")
     else:
         db.update_case(case_id, last_error=str(error)[:500], pending_retry=1, retry_count=count, next_retry_at=None)
         db.notify("role:admin", f"The AI model rejected a request on case #{case_id} (not retried automatically): "
@@ -191,9 +214,9 @@ def _fact_check(llm, messages: list[dict], case_id: int, turn_id: str, draft: st
     try:
         resp = llm.chat(messages, None)
     except LLMError as e:
-        _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+        _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="fact_check")
         return draft
-    _log_llm(case_id, turn_id, resp.model, resp)
+    _log_llm(case_id, turn_id, resp.model, resp, purpose="fact_check")
     checked = (resp.content or "").strip()
     if not checked or _is_tool_call_text(checked):
         return draft
@@ -210,7 +233,7 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
     db.update_case(case_id, busy=1, last_error=None)
     db.audit("turn.start", {"trigger": trigger}, case_id=case_id, turn_id=turn_id)
     try:
-        llm = get_llm()
+        llm = guard.guarded(get_llm(), on_failure=lambda model, err: _log_llm(case_id, turn_id, model, error=err))
     except LLMNotConfigured as e:
         _post_event_once(case_id, f"The AI agent is not configured yet, so your message was saved but not processed. {e}")
         db.update_case(case_id, last_error=str(e), pending_retry=1, next_retry_at=None)
@@ -233,7 +256,7 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
                 raise LLMError("LLM provider unavailable (injected fault)")
             resp = llm.chat(messages, tools)
         except LLMError as e:
-            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e)
             _record_llm_failure(case_id, turn_id, e, steps)
             return False
         _log_llm(case_id, turn_id, resp.model, resp)
@@ -281,10 +304,10 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             "automatically; do not ask the user to approve or nudge you.")})
         try:
             resp = llm.chat(messages, None)
-            _log_llm(case_id, turn_id, resp.model, resp)
+            _log_llm(case_id, turn_id, resp.model, resp, purpose="wrap_up")
             final = (resp.content or "").strip()
         except LLMError as e:
-            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="wrap_up")
         exhausted = bool(final)  # continue automatically only if the model is still responding
         if not final:
             db.update_case(case_id, needs_human=1)
@@ -304,10 +327,10 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
                                                     "language (no code, no tool calls): what you did and what happens next."})
         try:
             resp = llm.chat(messages, None)
-            _log_llm(case_id, turn_id, resp.model, resp)
+            _log_llm(case_id, turn_id, resp.model, resp, purpose="plain_reply")
             final = (resp.content or "").strip()
         except LLMError as e:
-            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=str(e))
+            _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="plain_reply")
         if _is_tool_call_text(final):
             final = None
         final = final or "I've updated the case (see the activity log for details)."

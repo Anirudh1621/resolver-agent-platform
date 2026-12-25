@@ -96,6 +96,21 @@ class Settings:
     # Injected demo faults switch themselves off after this many minutes (0 = never), so a shared demo recovers.
     fault_ttl_minutes: float = field(default_factory=lambda: float(os.environ.get("FAULT_TTL_MINUTES", "30")))
 
+    # Public read-only demo (hosting): no writes, no agent turns, no model calls, no code execution, no admin area.
+    # Off locally so every persona can do everything; render.yaml turns it on.
+    public_mode: bool = field(default_factory=lambda: _bool("PUBLIC_MODE", False))
+    # Labelled example cases seeded into an EMPTY installation (never on top of existing work).
+    demo_examples: bool = field(default_factory=lambda: _bool("DEMO_EXAMPLES", True))
+    # Write requests per user per minute (0 = unlimited). Protects the model quota and the sandbox.
+    rate_limit_writes_per_minute: int = field(default_factory=lambda: int(os.environ.get("RATE_LIMIT_WRITES_PER_MINUTE", "30")))
+    # Agent turns that may run at the same time (each case still runs one turn at a time).
+    agent_concurrency: int = field(default_factory=lambda: max(1, int(os.environ.get("AGENT_CONCURRENCY", "3"))))
+    # Rolling 24-hour model usage budgets, counting every HTTP attempt including retries (0 = unlimited).
+    llm_daily_call_budget: int = field(default_factory=lambda: int(os.environ.get("LLM_DAILY_CALL_BUDGET", "0")))
+    llm_daily_token_budget: int = field(default_factory=lambda: int(os.environ.get("LLM_DAILY_TOKEN_BUDGET", "0")))
+    # Optional second model on the SAME provider, tried once when the primary is unavailable (off when empty).
+    llm_fallback_model: str = field(default_factory=lambda: os.environ.get("LLM_FALLBACK_MODEL", "").strip())
+
     def __post_init__(self):
         preset = PROVIDER_PRESETS.get(self.llm_provider, PROVIDER_PRESETS["openai_compatible"])
         self.llm_base_url = os.environ.get("LLM_BASE_URL") or preset["base_url"]
@@ -104,6 +119,14 @@ class Settings:
         self.llm_api_key = os.environ.get("LLM_API_KEY") or (os.environ.get(key_env, "") if key_env else "")
         self.llm_min_interval_s = float(os.environ.get("LLM_MIN_INTERVAL_S", preset["min_interval_s"]))
         self.embedding_model = os.environ.get("EMBEDDING_MODEL") or preset.get("embedding_model", "")
+        if self.public_mode:  # nothing in a public demo may spend model quota or run code
+            self.embeddings_enabled = False
+            self.background_workers = False
+            self.autofix_enabled = False
+            # ...or show real work: a public demo keeps its own database next to (never inside) a private one, so
+            # switching PUBLIC_MODE on over an existing installation cannot publish its cases. It holds only the
+            # seeded synthetic examples.
+            self.data_dir = self.data_dir / "public-demo"
 
     @property
     def db_path(self) -> Path:

@@ -7,7 +7,7 @@ risk level (see agent/registry.py). Swapping in SSO/JWT only means replacing `cu
 """
 from fastapi import Header, HTTPException
 
-from resolver import db
+from resolver import config, db
 
 DEMO_USERS = [
     ("riya", "Riya Sharma", "requester", "Collections Ops Executive"),
@@ -80,6 +80,8 @@ def staff(user: dict) -> bool:
 
 def visible_case_ids(user: dict) -> list[int] | None:
     """None means 'all cases' (staff); otherwise the ids this user may see."""
+    if config.settings.public_mode:  # the public demo shows the synthetic examples only, to everyone
+        return [r["id"] for r in db.q("SELECT id FROM cases WHERE is_example=1")]
     if staff(user):
         return None
     rows = db.q("SELECT id, requester_id, participants FROM cases")
@@ -87,6 +89,8 @@ def visible_case_ids(user: dict) -> list[int] | None:
 
 
 def can_view_case(user: dict, case: dict) -> bool:
+    if config.settings.public_mode and not case.get("is_example"):
+        return False
     if has_perm(user, "case.view_all"):
         return True
     return case["requester_id"] == user["id"] or user["id"] in (case.get("participants") or [])

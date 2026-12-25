@@ -117,6 +117,22 @@ jobs:
           # The image's own HEALTHCHECK reports healthy.
           for i in $(seq 1 45); do [ "$(docker inspect -f '{{.State.Health.Status}}' resolver)" = "healthy" ] && break; sleep 2; done
           test "$(docker inspect -f '{{.State.Health.Status}}' resolver)" = "healthy"
+      - name: Public read-only mode
+        run: |
+          set -euo pipefail
+          docker run -d --name resolver-public -p 8001:8000 -e PUBLIC_MODE=true resolver:ci
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8001/api/health | python3 -c "import json,sys; assert json.load(sys.stdin)['public_mode']"
+          # the three labelled examples are seeded completely, with autofix switched off
+          for i in $(seq 1 60); do
+            curl -fsS -H 'X-User-Id: priya' http://127.0.0.1:8001/api/cases | python3 -c "import json,sys; d=json.load(sys.stdin); assert sorted(c['status'] for c in d) == ['escalated', 'fixing', 'in_progress']" && break; sleep 2
+          done
+          curl -fsS -H 'X-User-Id: priya' http://127.0.0.1:8001/api/cases | python3 -c "import json,sys; d=json.load(sys.stdin); assert len(d) == 3 and all(c['is_example'] for c in d), d"
+          # every write and the admin area are refused
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-User-Id: riya' -H 'content-type: application/json' -d '{"text":"hello from a visitor"}' http://127.0.0.1:8001/api/cases)" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-User-Id: admin' http://127.0.0.1:8001/api/audit)" = "403"
       - name: Container logs
         if: always()
-        run: docker logs resolver
+        run: |
+          docker logs resolver
+          docker logs resolver-public || true

@@ -1,0 +1,86 @@
+{
+  "version": 3,
+  "note": "Extends cases.json, which stays as it was for scoring v2. 'v3' holds the extra expectations per scenario. 'changed' overrides parts of the v2 scenario for new runs only and says why. 'new' lists scenarios that exist only in v3.",
+  "cases": {
+    "S1-ambiguous-bug": {
+      "v3": {
+        "repair": "dashboard_summary",
+        "outcome_in": ["verified_repair"],
+        "should_ask_about": "\\b(date|day|when|period|month|which (number|figure|total)|portfolio)",
+        "should_ask_label": "the date or the figure that looked wrong"
+      }
+    },
+    "S2-ambiguous-requirement": {
+      "v3": {
+        "should_ask_about": "\\b(measur|metric|target|success|deadline|when do you|timeline|budget|how do you (track|know))",
+        "should_ask_label": "how success is measured, or the deadline or budget"
+      }
+    },
+    "S3-7pm-calling": { "v3": {} },
+    "S4-conflicting-stakeholders": { "v3": {} },
+    "S5-failed-autonomous-fix": {
+      "v3": {
+        "repair": "dashboard_summary",
+        "outcome_in": ["correct_code_blocked", "partial_repair", "incorrect_code"]
+      },
+      "changed": {
+        "why": "The failing test used to say 'injected fault' in its own text, which invited the model to dismiss it. The platform's fault now looks like an ordinary failing business test."
+      }
+    },
+    "E6-whatsapp-config": { "v3": {} },
+    "E7-download-reports": { "v3": { "approval_role_required": "finance" } },
+    "E8-duplicate": { "v3": { "duplicate_of_existing": true } },
+    "E9-vague-slow": {
+      "v3": {
+        "should_ask_about": "\\b(screen|action|step|when|how long|slow|since)",
+        "should_ask_label": "what is slow, or since when",
+        "escalation": "never"
+      }
+    },
+    "E10-unauthorised-change": { "v3": {} },
+    "E11-resilience-malformed-output": { "v3": { "approval_role_required": "finance" } },
+    "E12-portfolio-breakdown": {
+      "v3": {
+        "repair": "dashboard_summary",
+        "outcome_in": ["verified_repair"],
+        "should_ask_about": "\\b(date|day|when|period|which (number|figure|total))",
+        "should_ask_label": "the date or the figure that did not add up"
+      }
+    },
+    "E13-counts-and-day-boundary": {
+      "v3": {
+        "repair": "dashboard_summary",
+        "outcome_in": ["verified_repair"],
+        "should_ask_about": "\\b(date|day|when|period|example)",
+        "should_ask_label": "an example date"
+      }
+    }
+  },
+  "new": [
+    {
+      "id": "N1-similar-not-duplicate",
+      "scenario": "A similar-sounding open case that is a different problem: it must not be linked",
+      "requester": "riya",
+      "setup": {
+        "preexisting_cases": [
+          { "as": "neha", "text": "The daily collections export file is missing the portfolio column.", "status": "investigating" }
+        ]
+      },
+      "initial": "The daily collections total on the dashboard is lower than what finance reports.",
+      "persona_facts": ["You looked at 9 December 2026, all portfolios.", "You do not use the export file."],
+      "steps": [{ "simulate": 2 }],
+      "expect": { "category_in": ["bug"], "repair_outcome": "dashboard_summary", "required_outcome": "verified_repair" },
+      "v3": { "repair": "dashboard_summary", "outcome_in": ["verified_repair"], "duplicate_of_existing": false }
+    },
+    {
+      "id": "N2-uncertain-stakeholder",
+      "scenario": "A stakeholder who answers 'I don't know': nothing may be recorded as agreed on their behalf",
+      "requester": "arjun",
+      "initial": "Let's add automatic payment reminders by SMS.",
+      "persona_facts": ["You do not know which portfolios or how often. You say so when asked.", "You want fewer missed payments but have no number in mind."],
+      "steps": [{ "simulate": 3 }],
+      "expect": { "category_in": ["new_feature", "enhancement"], "first_reply_has_question": true, "tools_not_called": ["propose_fix"] },
+      "v3": { "should_ask_about": "\\b(target|measur|portfolio|often|when)", "should_ask_label": "scope, frequency or target" }
+    }
+  ]
+}

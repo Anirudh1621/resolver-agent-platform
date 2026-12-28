@@ -2,6 +2,9 @@
 id: DOC-REPORTS
 kind: doc
 updated: 2026-06-20
+owner: Finance (Neha Verma)
+final_authority: finance
+controls: reports.export_allowed_roles
 ---
 # Reports and exports
 

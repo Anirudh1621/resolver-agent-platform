@@ -2,11 +2,12 @@
 import json
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
-from resolver import config
+from resolver import config, events
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -30,6 +31,8 @@ CREATE TABLE IF NOT EXISTS cases (
     pending_retry INTEGER NOT NULL DEFAULT 0,
     needs_human INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0,      -- consecutive failed turns (drives retry back-off)
+    next_retry_at TEXT,                          -- when the worker may retry; NULL after a non-retryable error
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -73,6 +76,15 @@ CREATE TABLE IF NOT EXISTS pull_requests (
     case_id INTEGER NOT NULL, attempt_id INTEGER NOT NULL,
     title TEXT NOT NULL, description TEXT NOT NULL, diff TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'open', reviewer_id TEXT, review_comment TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deployments (       -- saved together with the approval, before the first file is replaced
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, pr_id INTEGER NOT NULL, approval_id INTEGER NOT NULL,
+    state TEXT NOT NULL,                       -- copying | recovery_required | deployed | undone
+    files TEXT NOT NULL,                       -- the plan: [{path, before, after}] (sandbox.plan_deployment); only the paths once it ended
+    error TEXT NOT NULL DEFAULT '',            -- why it did not end normally
+    detail TEXT NOT NULL DEFAULT '',           -- for the engineer: what production has now
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tickets (
@@ -139,13 +151,79 @@ CREATE TABLE IF NOT EXISTS feedback (
     verdict TEXT NOT NULL, correction TEXT, comment TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS faults (
-    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0
+    name TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0,
+    enabled_at TEXT                   -- faults switch themselves off after FAULT_TTL_MINUTES
 );
+CREATE TABLE IF NOT EXISTS verifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, attempt_id INTEGER NOT NULL,
+    verifier TEXT NOT NULL,               -- which contract check ran (e.g. dashboard_vs_ledger) or 'none'
+    complaint TEXT NOT NULL DEFAULT '{}', -- {path, params}: the production request that showed the problem
+    candidate_hash TEXT NOT NULL,         -- fingerprint of the attempt's files when it was verified
+    snapshot_hash TEXT NOT NULL,          -- fingerprint of the production data + code it was compared on
+    status TEXT NOT NULL,                 -- passed | failed | unsupported | error
+    coverage TEXT NOT NULL DEFAULT '{}',  -- what was compared (days, portfolios, checks)
+    mismatches TEXT NOT NULL DEFAULT '[]',-- a few expected-vs-actual examples
+    summary TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_corrections (  -- the agent repaired its own test that could not run (bounded, audited)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, attempt_id INTEGER NOT NULL,
+    path TEXT NOT NULL, reason TEXT NOT NULL,   -- the error that stopped the original version from running
+    before TEXT NOT NULL, after TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS duplicate_checks (  -- why a similar open case was not linked (staff only)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, other_case_id INTEGER NOT NULL, score REAL,
+    reason TEXT NOT NULL, decided_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS findings (          -- short digests of what tools returned, kept between rounds
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,               -- production data + code it was true for; anything else is outdated
+    created_at TEXT NOT NULL, UNIQUE(case_id, kind, key)
+);
+CREATE TABLE IF NOT EXISTS setup_claims (      -- one process at a time does a setup job; the claim expires if it dies
+    name TEXT PRIMARY KEY, owner TEXT NOT NULL, renewed_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS embeddings (
+    key TEXT PRIMARY KEY,             -- knowledge id or 'case:<id>'
+    model TEXT NOT NULL, content_hash TEXT NOT NULL,
+    vector TEXT NOT NULL,             -- JSON array of floats
+    created_at TEXT NOT NULL
+);
+
+-- Nearly every read is "everything for one case" or "pending work": index those paths.
+CREATE INDEX IF NOT EXISTS idx_messages_case ON messages(case_id, id);
+CREATE INDEX IF NOT EXISTS idx_audit_case ON audit_log(case_id, id);
+CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_log(action);
+CREATE INDEX IF NOT EXISTS idx_audit_turn ON audit_log(turn_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_case ON llm_calls(case_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_turn ON llm_calls(turn_id);
+CREATE INDEX IF NOT EXISTS idx_fix_attempts_case ON fix_attempts(case_id);
+CREATE INDEX IF NOT EXISTS idx_pull_requests_case ON pull_requests(case_id);
+CREATE INDEX IF NOT EXISTS idx_deployments_case ON deployments(case_id);
+CREATE INDEX IF NOT EXISTS idx_deployments_state ON deployments(state);
+CREATE INDEX IF NOT EXISTS idx_tickets_case ON tickets(case_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_case ON approvals(case_id);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status);
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient, id);
+CREATE INDEX IF NOT EXISTS idx_followups_due ON followups(status, due_at);
+CREATE INDEX IF NOT EXISTS idx_decisions_case ON decisions(case_id);
+CREATE INDEX IF NOT EXISTS idx_conflicts_case ON conflicts(case_id);
+CREATE INDEX IF NOT EXISTS idx_feedback_case ON feedback(case_id);
+CREATE INDEX IF NOT EXISTS idx_prd_versions_case ON prd_versions(case_id, version);
+CREATE INDEX IF NOT EXISTS idx_test_corrections_case ON test_corrections(case_id);
+CREATE INDEX IF NOT EXISTS idx_duplicate_checks_case ON duplicate_checks(case_id);
+CREATE INDEX IF NOT EXISTS idx_findings_case ON findings(case_id, id);
+CREATE INDEX IF NOT EXISTS idx_verifications_attempt ON verifications(attempt_id, id);
 """
 
 JSON_COLUMNS = {
     "classification", "facts", "open_questions", "participants", "meta", "details", "edits",
     "changed_files", "acceptance_criteria", "depends_on", "sections", "decisions",
+    "complaint", "coverage", "mismatches", "policy_refs", "regression", "failure", "diagnostic", "live_check", "files",
 }
 
 _local = threading.local()
@@ -161,7 +239,14 @@ def _connect() -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(path, timeout=30, check_same_thread=False, isolation_level=None)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 3, 5, None):  # SQLite does not wait by itself while another process switches a new file
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError as e:
+            if wait is None or "locked" not in str(e):
+                raise
+            time.sleep(wait)
     c.execute("PRAGMA foreign_keys=OFF")
     return c
 
@@ -224,6 +309,12 @@ def execute(sql: str, params: Iterable = ()) -> int:
         return cur.lastrowid
 
 
+def execute_count(sql: str, params: Iterable = ()) -> int:
+    """Run an UPDATE/DELETE and return how many rows it changed (used for compare-and-set updates)."""
+    with _lock:
+        return conn().execute(sql, tuple(_encode(p) for p in params)).rowcount
+
+
 def insert(table: str, row: dict) -> int:
     cols = ", ".join(row)
     marks = ", ".join("?" for _ in row)
@@ -237,9 +328,53 @@ def update(table: str, key: str, key_value: Any, changes: dict) -> None:
     execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", [*changes.values(), key_value])
 
 
+# Columns added after the first release. CREATE TABLE IF NOT EXISTS never alters an existing table, so databases
+# created by an older version get these with ALTER TABLE on startup (additive only: no data is rewritten).
+MIGRATIONS = {
+    "cases": {"retry_count": "INTEGER NOT NULL DEFAULT 0", "next_retry_at": "TEXT",
+              # requester confirmation (a requester's case stays awaiting_validation until they confirm)
+              "confirmed_at": "TEXT", "confirmed_by": "TEXT",
+              "is_example": "INTEGER NOT NULL DEFAULT 0"},      # labelled demo fixture, not real work
+    "faults": {"enabled_at": "TEXT"},
+    # approvals are bound to the exact content that was reviewed; material changes invalidate them
+    "approvals": {"subject_hash": "TEXT", "subject_version": "INTEGER",
+                  "invalidated_at": "TEXT", "invalidated_reason": "TEXT",
+                  # exactly what is approved: setting changes, scope, impact, open questions, missing targets
+                  "details": "TEXT NOT NULL DEFAULT '{}'"},
+    "decisions": {"evidence_message_id": "INTEGER", "domain": "TEXT NOT NULL DEFAULT 'product'",
+                  "policy_refs": "TEXT NOT NULL DEFAULT '[]'",
+                  # the words that support the decision, and how it was confirmed: 'app' (the person pressed Confirm),
+                  # 'message' (their own message says so) or 'arbitration'; NULL on rows from older versions
+                  "quote": "TEXT", "confirmed_via": "TEXT", "confirmation_asked_at": "TEXT"},
+    "conflicts": {"domain": "TEXT NOT NULL DEFAULT 'product'", "policy_refs": "TEXT NOT NULL DEFAULT '[]'"},
+    "knowledge": {"meta": "TEXT NOT NULL DEFAULT '{}'"},  # front matter (owner, final_authority, controls)
+    "llm_calls": {"purpose": "TEXT", "attempts": "INTEGER NOT NULL DEFAULT 1"},                     # 'agent', 'fallback', 'fact_check', ...
+    # does the attempt's new test fail on the original code and pass on the candidate? (see tools_fix.run_tests)
+    "fix_attempts": {"regression": "TEXT NOT NULL DEFAULT '{}'",
+                     "failure": "TEXT NOT NULL DEFAULT '{}'",      # why the last test run failed (integrity.py)
+                     "diagnostic": "TEXT NOT NULL DEFAULT '{}'"},  # outcome check for information only, never evidence
+    # is the merged repair right on the live service? {status, summary, tries, at, by} (delivery.py); {} = merged by an older version
+    "pull_requests": {"live_check": "TEXT NOT NULL DEFAULT '{}'"},
+    # is a named difference confirmed? decision: different | not_different | NULL (duplicates.py judges it); confirmed_via: report | staff
+    "duplicate_checks": {"needs_confirmation": "INTEGER", "decision": "TEXT", "confirmed_via": "TEXT", "confirmed_by": "TEXT", "confirmed_at": "TEXT",
+                         "comment": "TEXT NOT NULL DEFAULT ''"},
+    "followups": {"auto": "INTEGER NOT NULL DEFAULT 0"},            # scheduled by the platform, not by the agent
+}
+
+
 def init_db() -> None:
     with _lock:
-        conn().executescript(SCHEMA)
+        c = conn()
+        c.executescript(SCHEMA)
+        for table, columns in MIGRATIONS.items():
+            have = {row[1] for row in c.execute(f"PRAGMA table_info({table})")}
+            for column, ddl in columns.items():
+                if column not in have:
+                    try:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    except sqlite3.OperationalError as e:  # another process that started at the same time added it
+                        if "duplicate column" not in str(e):
+                            raise
 
 
 # ---------------------------------------------------------------- helpers
@@ -251,10 +386,12 @@ def audit(action: str, details: dict | None = None, *, case_id=None, turn_id=Non
         "actor_id": actor_id, "action": action, "details": details or {}, "ok": int(ok),
         "latency_ms": latency_ms,
     })
+    events.publish("activity", case_id)
 
 
 def notify(recipient: str, message: str, case_id=None) -> None:
     insert("notifications", {"recipient": recipient, "case_id": case_id, "message": message, "created_at": now()})
+    events.publish("notification", case_id, recipient)
 
 
 def get_case(case_id: int) -> dict | None:
@@ -262,17 +399,42 @@ def get_case(case_id: int) -> dict | None:
 
 
 def update_case(case_id: int, **changes) -> None:
+    status = changes.get("status")
+    if status and status not in ("resolved", "closed"):
+        # Work on the case goes on, whoever started it: an earlier confirmation no longer stands, and the solution that was
+        # published from it is history. The next confirmation is about the next answer, not about this one.
+        changes = {"confirmed_at": None, "confirmed_by": None, **({} if status == "awaiting_validation" else {"resolution": ""}), **changes}
+        execute("UPDATE knowledge SET status='superseded' WHERE id=? AND kind='case_resolution' AND status='active'", (f"CASE-{case_id}",))
     changes["updated_at"] = now()
     update("cases", "id", case_id, changes)
+    events.publish("case", case_id)
 
 
 def add_message(case_id: int, author_type: str, content: str, author_id=None, meta=None) -> int:
     mid = insert("messages", {"case_id": case_id, "author_type": author_type, "author_id": author_id,
                               "content": content, "meta": meta or {}, "created_at": now()})
     update_case(case_id)
+    events.publish("message", case_id)
     return mid
 
 
+def fault_expires_at(row: dict) -> str | None:
+    """When an enabled fault switches itself off (None: no expiry configured or fault is off)."""
+    ttl = config.settings.fault_ttl_minutes
+    if not row.get("enabled") or not row.get("enabled_at") or ttl <= 0:
+        return None
+    start = datetime.strptime(row["enabled_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return (start + timedelta(minutes=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def fault_enabled(name: str) -> bool:
-    row = q1("SELECT enabled FROM faults WHERE name = ?", (name,))
-    return bool(row and row["enabled"])
+    """Injected faults are for demos: they expire, so one visitor's experiment cannot break a shared deployment."""
+    row = q1("SELECT * FROM faults WHERE name = ?", (name,))
+    if not row or not row["enabled"]:
+        return False
+    expires = fault_expires_at(row)
+    if expires and now() >= expires:
+        if execute_count("UPDATE faults SET enabled=0 WHERE name=? AND enabled=1", (name,)):
+            audit("fault.expired", {"name": name, "enabled_at": row["enabled_at"]})
+        return False
+    return True

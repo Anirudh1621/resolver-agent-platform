@@ -8,3 +8,7 @@ data/
 sandbox/collections_service/data/
 sandbox/collections_service/logs/
 evals/results/*.json
+**/node_modules/
+frontend/dist/
+*.zip
+PROJECT_CONTEXT_FOR_AI.md

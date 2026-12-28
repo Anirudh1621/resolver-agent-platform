@@ -5,6 +5,8 @@ authority: 4
 status: active
 updated: 2024-04-01
 owner: Compliance (Kavita Rao)
+final_authority: compliance
+controls: dialer.calling_window, borrowers.dnd
 ---
 # COMP-7 Calling hours for recovery calls
 

@@ -1,11 +1,11 @@
-# Eval run 20261213-030030
+# Eval run 20261225-024054
 Model: `gemini-flash-lite-latest`
 
-**Passed 2/2 cases**
+**Passed 0/1 cases**
 
 | Case | Result | Checks | Final category | Final status | LLM calls | Tokens in/out | Time (s) |
 |---|---|---|---|---|---|---|---|
-| S2-ambiguous-requirement | PASS | 8/8 | new_feature | awaiting_approval | 17 | 128962/1733 | 117.5 |
-| S5-failed-autonomous-fix | PASS | 5/5 | bug | escalated | 68 | 752276/8100 | 456.0 |
+| S1-ambiguous-bug | FAIL | 5/6 | bug | awaiting_review | 47 | 519552/6445 | 346.1 |
 
 ## Failed checks
+- S1-ambiguous-bug: PR'd fix makes dashboard equal the ledger (outcome, not just tests): dashboard vs ledger: 2026-12-05: 260320.0 vs 259560.0, 2026-12-09: 317400.0 vs 317400.0

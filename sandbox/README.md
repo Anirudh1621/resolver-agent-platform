@@ -12,7 +12,7 @@ A small but realistic service the agent investigates and fixes. At startup the p
 | `seed.py` | deterministic data: 1,010 payments, 7,400 call attempts, 575 WhatsApp messages, finance ledger, and an app log with reconciliation warnings, dialer blocks and provider errors |
 | `tests/` | the service's own test suite (13 tests, all pass on the shipped code) |
 
-## What is planted (spoilers for evaluators)
+## What is planted (spoilers)
 
 | Report | Reality | Correct path |
 |---|---|---|

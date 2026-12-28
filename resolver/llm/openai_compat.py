@@ -29,6 +29,7 @@ def _quota_summary(text: str) -> str:
 
 
 class OpenAICompatClient(LLMClient):
+    attempt_hook = True  # chat() asks `before_attempt` before every HTTP request, retries included
     _instances: dict = {}
     _instances_lock = threading.Lock()
 
@@ -40,16 +41,18 @@ class OpenAICompatClient(LLMClient):
         self.max_retries = max_retries
         self.min_interval_s = min_interval_s
         self.temperature = temperature
-        self._http = httpx.Client(timeout=timeout_s)
+        # No redirects: the key was given for this address, so it must not follow a "moved" answer to another one.
+        self._http = httpx.Client(timeout=timeout_s, follow_redirects=False)
         self._rate_lock = threading.Lock()
         self._last_call = 0.0
 
     @classmethod
-    def shared(cls, s) -> "OpenAICompatClient":
-        key = (s.llm_base_url, s.llm_model, s.llm_api_key)
+    def shared(cls, s, model: str | None = None) -> "OpenAICompatClient":
+        model = model or s.llm_model
+        key = (s.llm_base_url, model, s.llm_api_key)
         with cls._instances_lock:
             if key not in cls._instances:
-                cls._instances[key] = cls(s.llm_base_url, s.llm_model, s.llm_api_key, timeout_s=s.llm_timeout_s,
+                cls._instances[key] = cls(s.llm_base_url, model, s.llm_api_key, timeout_s=s.llm_timeout_s,
                                           max_retries=s.llm_max_retries, min_interval_s=s.llm_min_interval_s,
                                           temperature=s.llm_temperature)
             return cls._instances[key]
@@ -73,7 +76,9 @@ class OpenAICompatClient(LLMClient):
             h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
-    def chat(self, messages, tools=None) -> LLMResponse:
+    def chat(self, messages, tools=None, before_attempt=None) -> LLMResponse:
+        """`before_attempt(n)` runs before HTTP request number n (0 = the first). It may raise an LLMError to forbid the
+        request; the error then says how many requests had already been made."""
         body = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             body["temperature"] = self.temperature
@@ -82,6 +87,12 @@ class OpenAICompatClient(LLMClient):
             body["tool_choice"] = "auto"
         last_err = None
         for attempt in range(self.max_retries + 1):
+            if before_attempt:
+                try:
+                    before_attempt(attempt)
+                except LLMError as e:
+                    e.attempts = attempt
+                    raise
             self._wait_turn()
             started = time.monotonic()
             try:
@@ -91,13 +102,16 @@ class OpenAICompatClient(LLMClient):
             else:
                 if r.status_code == 200:
                     try:
-                        return self._parse(r.json(), int((time.monotonic() - started) * 1000))
+                        resp = self._parse(r.json(), int((time.monotonic() - started) * 1000))
+                        resp.attempts = attempt + 1
+                        return resp
                     except (ValueError, KeyError, IndexError, TypeError) as e:
                         last_err = f"malformed provider response: {e}: {r.text[:300]}"
                 elif r.status_code == 429 and _is_daily_quota(r.text):
                     # Retrying cannot help until the quota resets (hours away): fail fast with a clear message.
                     raise LLMError(f"Daily free-tier quota exhausted for model '{self.model}'. Switch LLM_MODEL or "
-                                   f"provider in .env, or wait for the reset. Provider said: {_quota_summary(r.text)}")
+                                   f"provider in .env, or wait for the reset. Provider said: {_quota_summary(r.text)}",
+                                   retry_after_s=3600, attempts=attempt + 1)
                 elif r.status_code in RETRYABLE:
                     last_err = f"HTTP {r.status_code}: {r.text[:300]}"
                     retry_after = r.headers.get("retry-after")
@@ -107,11 +121,13 @@ class OpenAICompatClient(LLMClient):
                             continue
                         except ValueError:
                             pass
-                else:
-                    raise LLMError(f"HTTP {r.status_code} from LLM provider: {r.text[:500]}")
+                else:  # 400/401/403/404...: a bad key, an unknown model or a rejected request will not fix itself
+                    raise LLMError(f"HTTP {r.status_code} from LLM provider: {r.text[:500]}", retryable=False,
+                                   attempts=attempt + 1)
             if attempt < self.max_retries:
                 time.sleep(min(2 ** attempt * 2 + random.random(), 45))
-        raise LLMError(f"LLM call failed after {self.max_retries + 1} attempts: {last_err}")
+        raise LLMError(f"LLM call failed after {self.max_retries + 1} attempts: {last_err}",
+                       attempts=self.max_retries + 1)
 
     def _parse(self, data: dict, latency_ms: int) -> LLMResponse:
         choice = data["choices"][0]

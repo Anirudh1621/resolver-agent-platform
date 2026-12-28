@@ -1,1 +1,2 @@
-"""Resolver: an autonomous AI product & engineering agent platform."""
+"""Resolver: an autonomous AI product & engineering platform."""
+__version__ = "2.0.0"

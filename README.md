@@ -1,102 +1,182 @@
-# Resolver: Autonomous AI Product & Engineering Agent
+# Resolver
 
-**Live demo:** https://resolver-021h.onrender.com
+**An AI agent that takes a vague business request ("the dashboard total is wrong") and works it to a verified resolution:
+it investigates code, data and logs, repairs the bug in an isolated copy, proves the repair against an independent reference,
+and only then asks a human to approve the deployment. Feature requests become versioned PRDs and tickets instead.**
 
-**Demo video:** https://drive.google.com/drive/folders/10AiINs4wS8sh2EtIGeeMSQpyjnOJvzp9?usp=sharing (watch Part 1, 2, 3 in order)
+Python · FastAPI · SQLite · React · TypeScript · Tailwind CSS · Playwright · any OpenAI-compatible model (Gemini or Groq on their free tiers, or a local Ollama model)
 
-- It runs on a free instance that sleeps when idle, so the first load can take about a minute.
-- Use "Acting as" (top right) to switch between requester, PM, engineer, compliance and admin.
-- Demo data resets whenever the instance restarts.
+![A requester's view of a repair: the agent's report and the recorded repair progress](docs/screenshots/case-workspace.png)
 
-Business and operations teams describe problems in plain language ("the dashboard is showing incorrect
-numbers", "we need AI to improve agent productivity"). Resolver owns each request end to end:
+## Why this project
 
-- **understands and gathers context**: asks only what it can't find out itself, and challenges vague claims
-- **classifies** the request (bug / new feature / enhancement / config-or-operational / duplicate), explains why, and revises the classification when evidence changes
-- **fixes bugs autonomously**: reproduces through the API, compares with the database, reads logs, code and config, proposes a fix with a regression test in an isolated workspace, runs the tests, opens a PR for human review, or escalates with a full investigation report
-- **acts as a PM for requirements**: grounds the problem in data, challenges the proposed solution, writes a versioned PRD, locks agreed decisions, flags stakeholder conflicts, gets approval, and creates tickets
-- **keeps ownership**: tracks tickets, approvals and blockers, follows up, verifies the fix against the original problem, reopens if it didn't work, and keeps a full audit trail
-- **learns**: human corrections become lessons, resolved cases become knowledge, and outdated or conflicting knowledge is flagged
+Teams lose time between a vague complaint and a fix: someone has to ask the right questions, look at the data, find the
+cause, change the code, check that the change really fixes the reported numbers, get it reviewed, deploy it, and tell the
+person who complained. Resolver gives that whole loop to one AI agent, and puts code-enforced checks around everything that
+must not depend on the model being right.
 
-It includes a **sandbox "collections service"** (code, config, SQLite data, logs, tests) with real planted
-defects, configuration issues and a compliance rule. The agent investigates and fixes problems in it.
+The interesting part is not that a model can write a fix. It is what happens when it is wrong: tests that pass on a wrong
+fix, a model that says "fixed" when nothing was deployed, a duplicate complaint, an approval nobody gave. Each of those is
+caught by the platform from its own records, not by asking the model.
 
-> Runs entirely on **free** LLM tiers: Google Gemini (default), Groq, or a local Ollama model.
+## What it does
 
-## Quick start
+- **Agentic investigation.** One agent chooses its own path through 28 audited tools: read-only SQL, logs, source search,
+  calls to the service's API, knowledge search, similar cases. No fixed questionnaire.
+- **Repair in isolation.** Proposed edits go into a separate copy of the service. Existing tests cannot be changed or skipped,
+  and the agent's new regression test must fail on the old code.
+- **Independent outcome check.** Passing tests are not enough: the platform replays the endpoint on the candidate for every
+  day and portfolio and compares it with the finance ledger. A fix that passes its tests but still gives wrong totals is blocked.
+- **Human in the loop.** Deployment, PRD approval, settings changes and compliance-relevant changes need the right role.
+  Every decision is bound to the exact version that was approved and is invalidated if it changes.
+- **Live check and confirmation.** After a merge the platform checks the live service again; only then can the requester
+  confirm, and only the requester can.
+- **Truthful replies.** Replies to business users are compared with the recorded state. A claim that a problem is solved,
+  deployed or verified without a record is rewritten or removed, and a recorded status takes its place. The check is
+  built on English rules: it reduces such claims but does not catch every one (measured below).
+- **Product workflow.** Feature requests become PRDs with cited sources, agreed decisions, conflict handling between
+  stakeholders, role-bound approval and dependent tickets.
+- **Operational detail.** Step, time, call and token budgets; retries with back-off; recovery of interrupted deployments;
+  live updates over server-sent events; a public read-only mode; an audit log of every action.
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-copy .env.example .env            # macOS/Linux: cp .env.example .env
+## How it works
+
+```mermaid
+flowchart LR
+  U[Requester, PM, engineer, compliance<br/>React web app] -->|REST + live events| API[FastAPI routers]
+  API --> W[workflow.py<br/>human actions, role checks]
+  W -->|wakes| O[agent/orchestrator.py<br/>model ⇄ tools loop]
+  O --> R[agent/registry.py<br/>validate · authorise · audit]
+  R --> T[28 tools:<br/>investigate · fix · product · case]
+  T --> DB[(SQLite<br/>cases, PRDs, approvals,<br/>audit log)]
+  T --> SB[sandbox.py<br/>isolated copy, pytest]
+  T --> V[verification.py<br/>outcome vs ledger]
+  O --> C[claims.py · presentation.py<br/>replies checked against records]
+  W --> D[delivery.py<br/>deploy, live check, recovery]
 ```
 
-1. Get a free Gemini API key at https://aistudio.google.com/apikey (no card needed) and put it in `.env` as `GEMINI_API_KEY=...`.
-   Alternative: a Groq key (https://console.groq.com/keys) with `LLM_PROVIDER=groq` and `GROQ_API_KEY=...`.
-2. Check that the model works, including tool calling: `python -m resolver.cli check`
-   (`python -m resolver.cli models` lists the models your key can use; set `LLM_MODEL` to pick one.)
-   - The default is `gemini-flash-lite-latest`: fast, with its own daily quota.
-   - For the hardest scenario (the dashboard bug), `LLM_MODEL=gemini-3.5-flash` does better. Its free tier allows
-     only about 20 requests/day, and one bug investigation uses 15-25.
-3. Run: `python -m uvicorn resolver.main:app --reload`, then open http://127.0.0.1:8000
+**A bug, step by step:** report → the agent classifies it and investigates → proposes a repair in an isolated copy →
+tests and a regression test that must fail on the old code → independent outcome check against the ledger → repair
+request → **engineer approves** → recoverable deployment (saved plan, rollback, crash recovery) → live check → **requester confirms**.
+If attempts run out or nothing can verify the result, the case is escalated to engineering with the evidence.
 
-Use the **Acting as** selector (top right) to switch between demo users:
+| The AI decides | The code guarantees |
+|---|---|
+| Which questions to ask, what to investigate, in which order | Read-only data access, step and time budgets, no repeated calls |
+| The classification, the root cause and the repair | Fixes only for classified bugs; protected files; tests cannot be weakened |
+| What to tell the requester | Repair, approval and confirmation steps are enforced from records; replies are checked against them (English rules that miss some wording) |
+| The PRD content and the tickets | Required sections, cited numbers, approval bound to the exact version |
+| When to escalate | Escalation after the attempt budget; nothing reaches production without a person |
 
-| User | Role | Can |
-|---|---|---|
-| Riya Sharma, Arjun Mehta, Neha Verma | requester | raise requests, reply, give feedback |
-| Priya Nair | pm | approve PRDs, arbitrate conflicts, update tickets |
-| Dev Patel | engineer | review/merge PRs, approve config changes, update tickets |
-| Kavita Rao | compliance | compliance reviews, arbitrate compliance conflicts |
-| Platform Admin | admin | everything, including fault injection |
+More: [architecture](docs/ARCHITECTURE.md) · [design decisions](docs/DECISION_LOG.md) · [evaluation](docs/EVALUATION.md) · [limitations](docs/LIMITATIONS.md) · [demo script](docs/DEMO.md)
 
-On free tiers a turn can take 30 to 120 s, because calls are spaced to stay inside rate limits.
-The UI shows the agent's last action while it works.
+## Screenshots
 
-## Tests and evaluation
+All data is synthetic. Cases marked **Example** are written by the setup script, not by a model.
 
-```bash
-python -m pytest tests                     # 35 platform tests (offline, scripted LLM): guards, RBAC, failures, flows
-cd sandbox/collections_service && python -m pytest   # the sample service's own test suite
-python -m evals.run_evals --list           # 11 scenario evals with the REAL model
-python -m evals.run_evals --cases S1,S3    # run some; results go to evals/results/
-python -m evals.run_evals --judge          # add an LLM-as-judge score for conversation quality
+| | |
+|---|---|
+| ![An engineer sees why review is blocked: the tests pass, the outcome check does not](docs/screenshots/repair-evidence.png) | ![Escalation after repeated failed attempts, with the evidence engineering receives](docs/screenshots/escalation.png) |
+| Tests pass, but the outcome check still finds wrong totals, so review is blocked | Escalation after failed attempts, with the evidence for engineering |
+| ![A PRD approved for one exact version, with tickets](docs/screenshots/prd-approved.png) | ![Role-bound approvals inbox](docs/screenshots/approvals.png) |
+| A PRD approved for one exact version, and its tickets | Approvals are bound to a role and to the exact change |
+
+[Phone view](docs/screenshots/phone.png) · [Public read-only mode](docs/screenshots/public-mode.png)
+
+## Run it locally
+
+Needs Python 3.12 or newer and Node 22 or newer.
+
+macOS / Linux:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+(cd frontend && npm ci && npm run build)
+python -m uvicorn resolver.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Documentation
+Windows PowerShell (from the project folder):
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, agent loop, context management, guardrails, state, HITL, observability, failure handling, how to change a workflow
-- [docs/DECISION_LOG.md](docs/DECISION_LOG.md): approaches considered, rejected and implemented, with reasons
-- [docs/EVALUATION.md](docs/EVALUATION.md): how we judge whether the AI makes the right decisions, and what happens when it doesn't
-- [docs/DEMO.md](docs/DEMO.md): step-by-step walkthrough of the 5 mandatory scenarios (also the video script)
-- [docs/LIMITATIONS.md](docs/LIMITATIONS.md): what is not implemented, known problems, and why
-- [sandbox/README.md](sandbox/README.md): the sample service and what is planted in it
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Push-Location frontend; npm ci; npm run build; Pop-Location
+python -m uvicorn resolver.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000 and choose a persona. Personas are a demo sign-in, but the server checks every action against the role.
+
+**Without an API key** the app starts with three labelled examples (a PRD, a blocked repair, an escalation) that you can
+explore completely. A new request is saved, and the app says that the model is not configured.
+
+**With a model key**, copy `.env.example` to `.env` and set one provider. Gemini and Groq offer free tiers with rate
+limits, and their terms can change: check your provider's current pricing and quota before you use a key.
+
+```sh
+LLM_PROVIDER=gemini      # key from https://aistudio.google.com/apikey (no card needed)
+GEMINI_API_KEY=...
+# or LLM_PROVIDER=groq with GROQ_API_KEY, or LLM_PROVIDER=ollama for a local model
+```
+
+`python -m resolver.cli check` prints the configuration without the key and then makes **two real model calls** to test
+tool calling, so it uses quota on your account (and could cost money on a paid plan). Run it only when you mean to. Other options (budgets, follow-ups,
+`PUBLIC_MODE`, `RECORD_ONLY_BUGS`) are described in [.env.example](.env.example).
+A Dockerfile is included, and the Render blueprint (`render.yaml`) deploys it in read-only public mode. Keep the writable mode local: see the limitations below.
+
+## Tests
+
+Run each line from the project folder (the venv active). The parentheses on macOS / Linux return to it afterwards:
+
+```sh
+python -m pytest -q                                      # backend: about 1,800 tests, scripted model, no network
+(cd sandbox/collections_service && python -m pytest -q)  # the sample service (13 tests; its bugs are planted on purpose)
+(cd frontend && npm run build && npm run e2e)            # web app: type check and build, then browser and axe-core tests
+```
+
+In Windows PowerShell, use `Push-Location <folder>; <command>; Pop-Location` for the last two lines, for example
+`Push-Location sandbox/collections_service; python -m pytest -q; Pop-Location`. No test needs a model key. The browser
+tests need a browser once: `npx playwright install chromium` in `frontend` (or set `E2E_CHANNEL=msedge` to use Edge).
+
+The backend tests replay the agent with a scripted model: they test what the **platform** does with each answer
+(budgets, refusals, verification, approvals, privacy), not how good a real model is.
+
+## Evaluation, honestly
+
+- **Live model, 13 scenarios, one run each** (`gemini-3.5-flash-lite`, free tier, before the later corrections):
+  10 of 13 resolved under scoring version 2. Under the stricter version 3, which also fails a run for a false claim, an
+  invented agreement or a weakened test on the way, 1 of 13 passed. A later live run of three scenarios found six defects,
+  which were then corrected and covered by tests. **The final version has not been run against a live model.**
+- **Independent grading:** the evaluation grader runs the submitted repair against a clean copy of the data with its own
+  implementation (104 checks per repair) and shares no code with the platform's own verifier.
+- **Reply check, offline:** on 40 new sentences written after the last rule change (set 12, measured once), 3 of 20
+  misleading sentences still reached the requester and 6 of 20 honest ones were removed. The check is a safety net built on
+  English rules, and it makes mistakes in both directions. The recorded repair progress is the reliable source of status.
+
+Details and every result: [docs/EVALUATION.md](docs/EVALUATION.md).
+
+## Limitations
+
+- A local demo, not a hosted product: persona sign-in has no passwords, and model-written code runs in a subprocess with
+  limits, which is **not** a security sandbox. Keep the writable mode on a trusted machine.
+- The repair workflow is built around one sample service with planted bugs; the outcome check knows that service's reference data.
+- Single process and SQLite: fine for a demo and a small team, not for many concurrent users.
+- The reply check is heuristic and English-only (numbers above).
+
+Full list: [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Project layout
 
 ```
-resolver/                 the platform
-  main.py                 FastAPI app (REST API + UI)
-  agent/orchestrator.py   the agent loop (budgets, retries, loop detection, persistence)
-  agent/context.py        per-turn context: system prompt + structured case file + recent conversation
-  agent/prompts.py        system prompt
-  agent/registry.py       tool registry: validation, risk policy, audit
-  agent/tools_*.py        25 tools: case memory, investigation, fixing, product, follow-up
-  workflow.py             human-in-the-loop actions (approvals, merges, conflicts, tickets, feedback) + follow-up worker
-  knowledge.py            knowledge store and retrieval (TF-IDF), similar cases
-  sandbox.py              prod copy of the sample service, isolated fix workspaces, test runner, merge
-  llm/                    provider adapter (OpenAI-compatible: Gemini/Groq/Ollama) + scripted fake for tests
-  auth.py, db.py, metrics.py, config.py, cli.py, static/
-sandbox/collections_service/   sample app the agent works on (code, config, seed data, logs, tests)
-knowledge_base/           policies (incl. an outdated one), product docs, past bugs, historical PRD, org
-evals/                    scenario cases + harness (simulated users, deterministic checks, LLM judge)
-tests/                    platform tests
+resolver/            backend: agent loop, tools, workflow, verification, delivery, reply checks, API
+  agent/             orchestrator, context, prompts, tool registry and tools
+  api/               FastAPI routers
+frontend/            React + TypeScript web app and Playwright tests
+sandbox/             the sample collections service the agent investigates and repairs
+knowledge_base/      policies and product documents the agent can search
+evals/               live scenario runner, independent grader, scoring versions, rescoring
+tests/               backend tests (scripted model)
+docs/                architecture, decisions, evaluation, limitations, demo script
 ```
-
-## Deploying
-
-`Dockerfile` builds a self-contained image (`docker build -t resolver . && docker run -p 8000:8000 -e GEMINI_API_KEY=... resolver`).
-- **Render (used for the live demo):** `render.yaml` deploys it on the free instance type. Set `GEMINI_API_KEY` in the dashboard.
-  Render may ask for a card to verify your account.
-- The data is demo data and resets whenever the container restarts.

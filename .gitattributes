@@ -1,0 +1,6 @@
+# Keep line endings consistent (LF) whatever the contributor's OS: the app, CI and Docker run on Linux.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
+*.db binary

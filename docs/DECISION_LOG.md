@@ -239,6 +239,287 @@ every protected endpoint.
 - For shared private installs there are a per-user write rate limit, an agent concurrency cap, rolling call and
   token budgets that count retries, and an optional same-provider fallback model.
 
+### D30. Scoring v3 beside v2, on the same evidence
+- Version 2 passed runs in which the agent disabled a test or claimed an approval that did not exist. Version 3 checks conduct too.
+- Version 2 and its results stay unchanged, so old numbers keep their meaning. The harder score is reported, not hidden.
+
+### D31. A crashed test is not a failed repair
+- Four correct repairs were lost because the agent's own test crashed. Two corrections per case no longer use an attempt.
+- Only a test the case created may change, only when it crashed, and not by weakening it. A failed assertion is a real result.
+- Rejected: more attempts. That would also give wrong repairs more tries.
+
+### D32. Correct the message instead of adding a status note
+- A true note under a false sentence leaves the reader with both. A contradicting reply is rewritten once, then replaced.
+- The check is code, so it costs no model call when the reply is fine. Rejected: a second model judging every reply, which
+  doubles requests and can be wrong in the same way.
+
+### D33. An agreement needs the person's own words
+- Citing a message is not enough: "I don't know" was once cited as agreement. Unclear statements stay proposals until the person clicks **Confirm**.
+
+### D34. Exact settings changes, approved by their owner
+- Approvals carry the old and new value and go to the role named in the policy document, including Finance for payment data.
+  They are refused if the setting changed in the meantime.
+
+### D35. Answer a likely duplicate before repairing
+- The agent must link it or say what differs. Never merged automatically, because similar words can describe different problems.
+  Confidential matches show no case number.
+
+### D36. The platform schedules promised updates
+- Relying on the model failed in 3 of 9 cases. Three silent checks end in a message to a person, so a forgotten case cannot use up the quota.
+
+### D37. Short notes between rounds instead of the full transcript
+- Replaying results would grow every request. Notes are capped, hold no personal data and expire with the data they describe.
+
+### D38. Offer tools by stage
+- The first step of a new case is about 16% smaller (estimated). A hidden tool still works if called, so a wrong stage cannot block work.
+
+### D39. The same words, in the same order (replaces the word comparison of D33)
+- "I confirm we should not export customer records" contains every word of "Export customer records", so counting shared words locked the
+  opposite of what was said. A decision is now locked only if the message has the same meaningful words in the same order. Articles,
+  "should" and similar words may differ. Negations, limits, recipients, conditions and amounts may not.
+- A plain "yes" counts for exactly one clear question, asked just before, to that person. A later message can take it back.
+- Rejected: a model that judges meaning. It would be wrong in exactly the cases that matter. The price is one more click for paraphrases.
+- The Confirm button sends the text the person saw. If it was reworded meanwhile, the click is refused.
+
+### D40. Claims are judged one by one, against the newest attempt and the exact approval
+- A single "will" or "not" used to excuse a whole sentence, and tests or verification were only checked once an attempt existed.
+- "Approved" needs an approval by that department, for that subject, that is still valid. A closed case proves nothing by itself.
+
+### D41. A key belongs to an address
+- `GEMINI_API_KEY` and `GROQ_API_KEY` are sent only to their provider's own address. Any other address needs a key given for it, or none if it
+  is local. Redirects are not followed. Wrong evaluation settings stop the run before the first request.
+
+### D42. Ask before every request, not before every call
+- One call can make five HTTP requests. The caps (the batch's and the platform's daily one) are now checked before each of them.
+- A batch keeps its limits when it is resumed. Raising or removing one must be asked for and is recorded.
+- Tokens are only known after an answer, so that cap can be passed by one answer. This is documented instead of hidden.
+
+### D43. A corrected test must check the same thing
+- Counting `assert` lines let `assert True` replace a real check. The parsed check is now compared together with the values that flow into it.
+  If a file could not be parsed at all, its words must stay the same. What cannot be shown to be equal needs a new attempt.
+
+### D44. First start without a lock
+- Each process builds the sample database in its own temporary folder and publishes it in one step; the first one wins. There is no lock file
+  that a crash could leave behind, and an existing database is never replaced.
+
+### D45. A test run sees only its own workspace
+- pytest looks for settings in parent folders. The default data folder lies inside this repository, so test names depended on where a copy was
+  stored, and comparing two copies failed. The run now gets its own root folder and ignores settings and `conftest.py` files above it.
+
+### D46. Example cases: apart from real work, built once
+- Duplicate detection compares examples only with examples. Filtering this in one place was not enough before, so the search itself does it now.
+- A claim in the database, renewed every five seconds, lets one process build the examples. It expires after 30 seconds, so a process that died
+  blocks nobody. Unfinished examples are removed only if this script wrote them and no person has worked on them.
+
+### D47. After a merge, the platform records the outcome, not the model
+- **Problem:** the agent set the status after a merge. Without its answer, a deployed repair could not be confirmed.
+- **Chosen:** a separate state `deployed`, then the same outcome check that the candidate passed, now on the live service. Only a pass opens the
+  confirmation. The engineer waits a few seconds for the answer when approving.
+- **Not chosen:** moving straight to `awaiting_validation` after the copy. It is simpler, but it would ask the requester to confirm something nobody
+  has checked. Running the check in the background was also left out: the approval would return without the real state.
+- A failed check is not repeated automatically, because the answer would be the same. A check that could not run is.
+
+### D48. A deployment is all or nothing
+- All files are read before the first one is written. After an error, the old contents are put back and the approval waits again.
+- **Problem found later:** this only worked while the process was alive. After a stop between two files, half a repair stayed in production and the
+  timeline said "unchanged". See D49.
+
+### D49. The plan of a deployment is saved before the first file changes
+- **Chosen:** the plan holds every file before and after, and is stored in the same transaction as the approval. The files are copied while the
+  database's write lock is held. That lock ends with the process, so a plan that is still open always belongs to a deployment that was cut off, and
+  no heartbeat or timeout is needed to find out. Recovery runs at every start and in the background worker.
+- **Back, not forward:** a half-finished deployment is undone, although the plan would allow finishing it. The approval then checks the evidence
+  against production once more. If all files had arrived, the deployment is recorded instead.
+- **Unknown content stops everything:** if a file has neither version, somebody changed it. The platform does not choose between their work and its own.
+  An engineer does, and nothing else is deployed until then.
+- **Not chosen:** swapping the whole service folder in one step. It would also replace the database and logs, and Windows refuses to rename a folder
+  that is in use.
+
+### D50. A repair that never arrived needs another answer, in words
+- **Problem:** the rules for a confirmation looked at open and merged repairs only. After a rejection there was neither, so the case could be confirmed.
+- **Chosen:** the newest repair counts. If it was not deployed, the agent must say what the requester gets instead. The requester sees that the repair is
+  not installed next to that answer. It expires with newer repair work or when the requester reopens the case.
+- **Not chosen:** refusing every confirmation after a rejection. An engineer may reject a repair because the numbers are right, and then an explanation is
+  the correct result.
+
+### D51. Python reads the confirmation, and only plain ones count
+- **Problem:** the agent cites the message in which a requester confirms. Only the author and the time were checked, so "No, keep this open" could
+  resolve a case. The model is the wrong judge here, because it wants to finish.
+- **Chosen:** the whole message has to be understood. It is split into short statements, and each must be a plain confirmation or harmless beside one.
+  Anything else leaves the case open, and the requester is pointed to the button **Yes, it's solved**.
+- **Not chosen, a list of bad words:** "not", "wrong" and "but" would stop the known examples and miss the next one ("It works on my laptop"). Listing
+  what counts fails on the safe side.
+- **Not chosen, asking a second model:** it costs calls, can be wrong in the same way, and cannot be tested offline.
+- **Not chosen, only the button:** many people answer in the conversation, and a clear yes there should be enough.
+- **Price:** some clear answers are not recognised, for example in another language. That costs the requester one click.
+
+### D52. A confirmation is for one answer
+- **Problem:** the agent could resolve a case with a different text from the one the requester had agreed to.
+- **Chosen:** the answer and the repair are saved with the request. The resolution is taken from there and not from the agent's last call. A different
+  wording from the agent is not an error, but it is not recorded. A different offer is refused until the requester was asked about it.
+- **Also:** the page sends back which answer it showed. Without that, a click on an old page could confirm an answer nobody had read.
+
+### D53. The page always says which answer it showed, for clicks and for messages
+- **Problem:** a click without a version was accepted for whatever answer was current. A typed "it is solved" never said which answer it was about.
+- **Chosen:** both carry the version of the answer on the page. A message keeps it in its `meta`. For a draft it is the version from when the person began to
+  write, because the answer can change while they type.
+- **A click without a version** still works if there was one answer only, saved with the question, because then nothing else can be meant. This keeps
+  pages that were open during an update working. **A message without a version** from the web API never confirms: it may have been written before the
+  question was visible.
+- **Not chosen, one database snapshot for the whole page:** it would hold the database during slow parts such as similar cases. Reading the
+  answer first and once is enough: a page can then only be refused, never confirm something else.
+
+### D54. Records are complete, prompts are short, and a shortened text says so
+- **Problem:** the preview of a long answer was saved as the answer. Even a complete record lost its end when a later case used it, and nobody could tell.
+- **Chosen:** everything that is recorded is complete. Only what goes into a prompt or a list is shortened, by one function (`knowledge.excerpt`) that keeps
+  both ends and names the size of the gap. The agent can read the whole item with `item_id`, in parts if it is very long.
+- **Not chosen, larger limits:** they cost tokens in every call and only move the point where the end is lost.
+- **Not chosen, a summary by a model:** it costs calls and can drop exactly the decisive step.
+
+### D55. A tool's answer is shortened before it is written as JSON, not after
+- **Problem:** the registry cut every answer after 5,000 characters. That broke the JSON and always lost what came last, for example the approvals of a case.
+- **Chosen:** one function in the registry (`fit`) shortens the longest texts first, then the longest lists, and says what is missing. An answer that fits is not
+  touched. Tools that know more decide first: search gives up its ranking details, logs give up the oldest lines.
+- **Not chosen, a fix in the search tool only:** every other tool with structured answers had the same fault.
+
+### D56. An answer in pages reserves the largest frame, and names where to go on
+- **Problem:** the general limit in the registry does not know about pages. When the lines around a page were longer than expected, it cut the page itself.
+- **Chosen:** a tool that gives out pages keeps room for the longest possible frame (`MAX_NOTE_CHARS` and its own first or last line). Pages are a little shorter
+  than they could be, but always start and end at the same place. If the limit leaves no room for text at all, the tool says so.
+- **Source files go on by line number, not by page:** the agent already uses `start_line`, and whole lines can be copied into an edit.
+- **Not chosen, a new tool to read a diff in pages:** the changed files can be read completely with `read_source_file`, with and without `attempt_id`. The person
+  who reviews the repair always sees the whole diff.
+
+### D57. Keep source positions stable within a line
+
+Source positions count Unicode code points from one. Tabs count as one character. Each continuation reserves space for the largest
+ignored-argument notice. The header gives the next position, and the text after the header preserves leading and trailing whitespace.
+The existing path and case checks run on every call. Search uses the same column convention for a match on a long line.
+
+### D58. An empty answer is not an end, and it is not a conclusion
+- **Context:** In a live run the model verified a repair in its last step and then answered without text. The platform stopped and told the requester that there was no conclusion.
+- **Decision:** Only a model that does not respond at all stops the work. An empty answer gets one more step, or the next round. Both come out of the existing budgets.
+  What the reader sees then is written from the records.
+- **Alternative:** Let the platform submit a verified repair by itself. Rejected: the agent may have a reason not to, and submitting asks other people to act. The
+  engineers are told instead.
+
+### D59. A failing test is measured, not explained
+- **Context:** The agent did not know why an existing test failed. It invented a reason and advised engineers to change a test with a figure that Finance had signed off.
+- **Decision:** The platform runs the same test on the unchanged code and says what came out. This costs about a second per failed run. It proves only whether the repair is the
+  cause, not what the real cause is, and the text says that.
+
+### D60. A dismissal needs a word that somebody can check
+- **Decision:** The reason must name an aspect (screen, period, amount, symptom) or a word that only one of the two reports contains. Words about who does the work do not count, and
+  neither does what the agent found out about its own case, because that says nothing about the other one.
+- **Trade-off:** The check reads words, not meaning. A wrong but concrete reason passes. It is on record for staff, and a person is asked when the other case is confidential.
+
+- **Replaced by D61:** a review showed that words alone are not enough.
+
+### D61. A difference is a statement, not a word
+- **Context:** "Both reports concern the same date" contains the word "date" and was accepted as a difference.
+- **Decision:** The reason is split into clauses. Those that state sameness, doubt or facts about the work are ignored, and the rest is compared with what people wrote in both reports. In
+  doubt the match stays open, because an open match only costs a question, while a wrong dismissal can lead to a second repair of the same fault. A difference that neither report mentions is
+  accepted, but shown to staff as unconfirmed.
+- **Alternatives:** Ask a second model call (costs quota, and gives no guarantee), or accept only differences found in the reports (refuses honest ones that the requester told in other words).
+
+### D62. "It works again" needs a result, and silence is not enough
+- **Context:** No list of phrases covers every way to say that a problem is gone.
+- **Decision:** `solved()` decides from the records alone whether success may be stated. Statements of success are recognised by their structure, and a recognised false one is replaced. For
+  everything else the default was turned round: on an unsolved problem a reply gets the recorded step added, unless it says itself that the problem is open.
+- **Trade-off:** Some honest replies get one more true sentence. Among the replies recorded in the live runs so far this happened once, and there it was right: a verified repair had not been submitted.
+
+### D63. The same time limit for one request and for many
+- **Decision:** 90 seconds for both. A timeout has its own error, which does not say whose fault it was, because the platform cannot know.
+- **Trade-off:** Code that really hangs is noticed a minute later.
+
+### D64. A difference between similar reports needs a person's words
+- **Context:** The agent invented a difference, and a second repair of the same fault could start. No reading of the agent's own reason can prevent that.
+- **Decision:** The reason has to be found in what people wrote on this case, or an authorised person confirms it. Until then the match stays open and repairs wait. Nothing is linked automatically.
+- **Trade-off:** A report with a real difference that nobody mentioned waits for one answer of the requester or one click of a colleague. Investigation is not held up.
+
+### D65. For the requester, a doubtful sentence is left out
+- **Context:** Correcting a false sentence below it still leaves the false sentence in the reply, and no list of false sentences is complete.
+- **Decision:** While a problem is unsolved, the question is no longer "is this known to be false?" but "is it clear what this says?". Staff texts keep the older check, because technical wording is more varied and staff see the records.
+- **Trade-off:** Some honest sentences are lost, and a rewrite costs one more model call. Measured numbers are in [LIMITATIONS.md](LIMITATIONS.md).
+
+### D66. What a sentence says comes before its form
+- **Context:** An earlier version let a sentence stand when its form was harmless: a request, a calculation, a figure, the agent's own work. Six of thirty unseen sentences of success had such a form.
+- **Decision:** First ask whether the statement tells an outcome. Outcomes (repaired, approved, deployed, recovered, solved) come from the records, and the status box shows them; the agent
+  explains, asks and proposes. A replacement of the reply text by text from the records only was considered and not chosen: findings, figures and questions would be lost, and that is what the
+  requester needs while the problem is open.
+- **Trade-off:** More rules, still English. No extra model call for a sentence that is clear; a doubtful reply still costs one rewrite.
+
+### D67. The requester's view is made when it is read
+- **Context:** Technical proposals keep the milder check for staff (D-6), and the requester read them on several pages. Checking them as replies when they are stored would remove normal descriptions of a repair.
+- **Decision:** One view (resolver/presentation.py) decides what each reader sees, every time a page, report or case file is made. Staff get the records; requesters get statuses from the records and model texts checked as replies are. Nothing stored is changed.
+- **Trade-off:** One more check per model text on a requester's page, against the current records. A text that the records support only later is shown only later. Agent replies are not checked again, because they were checked when they were sent.
+
+### D68. An amount needs a record only when it is vouched for
+- **Context:** A model can invent an exact figure. Removing every figure without a record would take out the findings that a requester needs ("the dashboard shows 3,29,700 for 9 December").
+- **Decision:** A sentence that offers an amount as exact, correct, final or verified needs the same value in something recorded, with the day or code it names. Plain reports, estimates, conditions and questions stay.
+- **Trade-off:** An invented figure without such a word is not caught. Staff can compare the activity log.
+
+### D69. A reset takes deployed repairs out of the record, too
+- **Decision:** Resetting the sample service marks every deployed repair as reverted in the same transaction and sends waiting cases back to work. History is kept; the confirmation question is withdrawn.
+- **Trade-off:** After a reset each of those repairs has to be approved and deployed again.
+
+### D70. Rescoring reports what it cannot match
+- **Decision:** Each completed result is scored with its own evidence folder. Missing, duplicate or ambiguous evidence is listed in the output, never guessed, and grading is untouched. Archived results are not rewritten; a new comparison explains the difference.
+
+### D71. An amount is an observation, not a number that occurs somewhere
+- **Context:** An earlier version accepted a vouched-for amount when the same digits stood anywhere in the case: in an id, a denial, a question, source code, or next to another source.
+- **Decision:** Readings, checks and people's plain statements become typed observations (source, field, unit, day and code, origin, time). A claim needs one that
+  matches all it names and still holds; "correct" or "true" needs the ledger, measured. The rule of D68 stays: only amounts offered as exact or true are checked.
+- **Trade-off:** An amount the model computed itself (a sum of rows) is refused unless a source shows it. Observations of older audit rows are rebuilt from their
+  stored text, which holds less.
+
+### D72. A requester sees what was read, not code or undeployed output
+- **Context:** Activity rows are stored once for everybody, and their results are text. A list of keys to hide cannot work on text.
+- **Decision:** The view decides by the kind of read: the live service's data is the case's business data and stays visible; source code, repair previews and repair
+  tools' details are engineering evidence and are replaced by a note or a status. Engineering tickets show their state.
+- **Trade-off:** A requester no longer sees which lines of code were read, only that code was read and where.
+
+### D73. A statement is compared with the report, by grammar
+- **Context:** The 16 misses of set 10 came from forms that excused a statement ("pending", "never", "once", "can"). Adding their words would only move the problem.
+- **Decision:** A statement about the reported thing (it shares the report's own words) is an outcome when it is universal, enabling, a permission to act on it or a
+  change, unless it repeats the fault (negations counted against the report's), is limited to a part, or is said with care. Grammar words (quantifiers, modals, the
+  imperative, negation) and the report decide, not a list of success phrases. A plain instruction stays a step of the work.
+- **Trade-off:** Still English. A statement about the reported thing in other words than the report's is not compared; a fault said with an unusual verb ("mixes up")
+  is still not recognised as a finding and is held back; a bare instruction to approve something ("Approve the files.") is not caught.
+
+### D74. A result stays history; what holds today is said separately
+- **Context:** A reset removes deployed repairs. Reopening resolved cases would rewrite what the requester confirmed; leaving them silent hides that the repair is gone.
+- **Decision:** Resolved and closed cases keep status and confirmation. Their status box and an event note say that the repair is not installed now, and the agent may
+  not say that the problem is gone.
+- **Trade-off:** The case list still shows "resolved"; only the case page tells the current state.
+
+### D75. While a problem is open, advice comes from the records
+- **Decision:** When a sentence of a reply is taken out, the platform adds what the records allow: not to rely on the reported thing until a repair has passed the live
+  check. The model may explain and ask; it may not tell people to go ahead.
+
+### D76. Repair status is a projection of the records, shown as five checkpoints
+- **Context:** The status was spread over several sentences, partly written by the model; a reader could not tell a failed outcome check from one still
+  waiting, and an older passing deployment sat next to a newer failed attempt.
+- **Decision:** `repair_status.project` derives one status from the newest attempt and its own pull request only: tests, outcome check, review, deployment,
+  live check, each done, waiting or needing attention. The case page and the exported report use the same projection; the recorded lines next to it leave
+  out what it already shows. No model text goes into it.
+- **Trade-off:** It describes the attempt, not the case: the requester's confirmation stays a separate step, and a case with no attempt shows a short record line.
+
+### D77. A strict record-only reply mode exists, and is off by default
+- **Decision:** `RECORD_ONLY_BUGS=true` makes the final reply to a business user on an open bug the recorded progress alone.
+- **Why off:** It also removes the model's clarifying questions and findings, which are most of the value of a conversation. The reply check plus the
+  recorded status is the default balance; the strict mode is for a setting where no free text about a bug's outcome is acceptable.
+- **Scope:** an open problem includes a complaint nobody has classified yet. Without a progress card the reply is the recorded
+  step from `claims.progress()`; no classification or repair is invented and no model call is added.
+
+### D78. Stop tuning sentence rules on the sets that measure them
+- **Context:** Each round of new sentences found new misses, and rules written for a set made that set's numbers meaningless (set 11 went from 11 to 0
+  misleading sentences reached after rules were written for it).
+- **Decision:** One last fresh set (set 12) was written after the last rule change and measured once; that first result is the one reported. Two general
+  kinds of finding were added before it (a difference from a reference, and a mix-up of two things), because they also removed honest classification texts.
+  A broader change ("a thing of the past" read as a claim of change) was tried and reverted: it caught one wording, missed two and removed an honest sentence.
+- **Trade-off:** Known gaps stay, documented in LIMITATIONS.md. Status comes from records, so the gaps affect wording, not the recorded state.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.

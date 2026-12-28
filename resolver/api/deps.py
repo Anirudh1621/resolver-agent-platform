@@ -35,8 +35,16 @@ class TextIn(BaseModel):
         return v.strip()
 
 
+class MessageIn(TextIn):
+    version: str = Field(default="", max_length=64)   # the answer to confirm that the page showed, if any (see ConfirmIn)
+
+
 class OptionalTextIn(BaseModel):
     text: str = Field(default="", max_length=5_000)
+
+
+class ConfirmIn(OptionalTextIn):
+    version: str = Field(default="", max_length=64)   # which answer the page showed: an older one cannot confirm a newer one
 
 
 class DecisionIn(BaseModel):
@@ -48,6 +56,18 @@ class ConflictIn(BaseModel):
     outcome: Literal["keep_existing", "accept_new", "custom"]
     statement: str = Field(default="", max_length=5_000)
     comment: str = Field(default="", max_length=5_000)
+
+
+class DecisionConfirmIn(BaseModel):
+    accept: bool
+    statement: str | None = Field(default=None, max_length=20_000)  # the text the person saw when they answered
+    comment: str = Field(default="", max_length=5_000)
+
+
+class DuplicateIn(BaseModel):
+    other: int
+    different: bool
+    comment: str = Field(default="", max_length=2_000)
 
 
 class TicketIn(BaseModel):

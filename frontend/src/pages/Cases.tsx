@@ -83,6 +83,7 @@ function CaseHeader({ detail, left, right }: { detail: CaseDetail; left?: React.
           <span className="inline-flex items-center gap-1 text-[11.5px] text-fg-subtle"><UserRound className="size-3" />{userName(c.requester_id)}</span>
           <span className="text-[11.5px] text-fg-subtle">opened {relativeTime(c.created_at)}</span>
           {c.duplicate_of && <Link to={`/cases/${c.duplicate_of}`} className="text-[11.5px] text-accent hover:underline">duplicate of #{c.duplicate_of}</Link>}
+          {c.duplicate_hidden && <span className="text-[11.5px] text-fg-subtle">linked to an existing report</span>}
         </div>
       </div>
       <DropdownMenu>

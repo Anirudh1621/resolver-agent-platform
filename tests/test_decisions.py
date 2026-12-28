@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from conftest import run
 
-from resolver import db, workflow
+from resolver import auth, db, workflow
 from resolver.main import app
 
 SECTIONS = {
@@ -41,9 +41,10 @@ def prd_case(new_case):
     ok, out = run(ctx, "update_prd", sections={k: v.replace("{msg}", str(msg)) for k, v in SECTIONS.items()},
                   change_note="draft")
     assert ok and "unsourced" not in out, out
+    workflow.post_message(auth.get_user("arjun"), cid, "Confirmed: it covers all DPD buckets.", wake=False)
     ok, out = run(ctx, "record_decision", topic="scope", statement="All DPD buckets", status="agreed",
-                  source_user="arjun", evidence_message_id=msg)
-    assert ok, out
+                  source_user="arjun", evidence_message_id=last_message(cid))
+    assert ok and json.loads(out)["status"] == "agreed", out
     return cid, ctx, json.loads(out)["decision_id"]
 
 
@@ -99,7 +100,7 @@ def test_material_change_after_approval_invalidates_it_until_reapproved(new_case
     cid, ctx, _ = prd_case(new_case)
     ap = request_prd(ctx)
     workflow.decide_approval(users["priya"], ap, "approved", "ship it", wake=False)
-    workflow.post_message(users["arjun"], cid, "Also: summaries must be in Hindi too.", wake=False)
+    workflow.post_message(users["arjun"], cid, "I confirm: summaries must be in English and Hindi.", wake=False)
     ok, out = run(ctx, "record_decision", topic="languages", statement="English and Hindi", status="agreed",
                   source_user="arjun", evidence_message_id=last_message(cid, "arjun"))
     assert ok
@@ -125,7 +126,7 @@ def test_an_approval_from_an_older_database_counts_until_the_content_changes(new
     db.execute("UPDATE approvals SET subject_hash=NULL WHERE id=?", (ap,))        # what a migrated row looks like
     from resolver.agent.tools_product import prd_approval_state
     assert prd_approval_state(cid)["valid"]
-    workflow.post_message(users["arjun"], cid, "Also: summaries must be in Hindi too.", wake=False)
+    workflow.post_message(users["arjun"], cid, "I confirm: summaries must be in English and Hindi.", wake=False)
     ok, _ = run(ctx, "record_decision", topic="languages", statement="English and Hindi", status="agreed",
                 source_user="arjun", evidence_message_id=last_message(cid, "arjun"))
     assert ok
@@ -136,7 +137,7 @@ def test_an_approval_from_an_older_database_counts_until_the_content_changes(new
 def test_pending_request_for_old_content_is_superseded(new_case, users):
     cid, ctx, _ = prd_case(new_case)
     ap = request_prd(ctx)
-    workflow.post_message(users["arjun"], cid, "Add Hindi please.", wake=False)
+    workflow.post_message(users["arjun"], cid, "Agreed: English and Hindi.", wake=False)
     run(ctx, "record_decision", topic="languages", statement="English and Hindi", status="agreed",
         source_user="arjun", evidence_message_id=last_message(cid, "arjun"))
     assert db.q1("SELECT status FROM approvals WHERE id=?", (ap,))["status"] == "superseded"
@@ -225,7 +226,9 @@ def test_compliance_controlled_settings_route_to_compliance(new_case):
     ok, out = run(ctx, "request_approval", kind="compliance_review", summary="extend window",
                   config_keys=["dialer.calling_window.end"])
     assert ok and json.loads(out)["approver_role"] == "compliance"
-    ok, out = run(ctx, "request_approval", kind="config_change", summary="new template", config_keys=["whatsapp.template"])
+    ok, out = run(ctx, "request_approval", kind="config_change", summary="new template", config_keys=["whatsapp.template_name"],
+                  changes=[{"setting": "whatsapp.template_name", "proposed_value": "payment_reminder_v2"}],
+                  reason="v3 was rejected by the provider", impact="reminders are delivered again")
     assert ok and json.loads(out)["approver_role"] == "engineer"     # unrelated settings are unaffected
 
 

@@ -84,7 +84,9 @@ def test_ticket_conflict_and_approval_actions(client, users, user):
     assert client.post(f"/api/conflicts/{cf}/resolve", json={"outcome": "keep_existing"},
                        headers=h(user)).status_code == expect({"priya": 200, "kavita": 200, "admin": 200, "*": 403}, user)
 
-    ap = json.loads(run(ctx, "request_approval", kind="config_change", summary="revert template")[1])["approval_id"]
+    ap = json.loads(run(ctx, "request_approval", kind="config_change", summary="revert template",
+                        changes=[{"setting": "whatsapp.template_name", "proposed_value": "payment_reminder_v2"}],
+                        reason="v3 was rejected", impact="reminders are delivered again")[1])["approval_id"]
     # config_change is assigned to engineers: compliance holds the permission but this one is not theirs
     assert client.post(f"/api/approvals/{ap}/decide", json={"decision": "approved"},
                        headers=h(user)).status_code == expect({"dev": 200, "admin": 200, "*": 403}, user)

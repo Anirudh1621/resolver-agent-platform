@@ -33,6 +33,8 @@ def test_prd_versioning_conflicts_and_approval(new_case, users):
     ok, out = run(ctx, "update_prd", sections=sections(cid), change_note="filled")
     assert ok and "unsourced" not in out
 
+    workflow.post_message(users["arjun"], cid, "Yes, I confirm: include all DPD buckets.", wake=False)
+    msg = db.q1("SELECT MAX(id) AS id FROM messages WHERE case_id=? AND author_type='user'", (cid,))["id"]
     ok, out = run(ctx, "record_decision", topic="scope dpd buckets", statement="Include all DPD buckets",
                   status="agreed", source_user="arjun", evidence_message_id=msg)
     assert ok

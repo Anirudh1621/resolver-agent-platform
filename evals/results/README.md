@@ -11,3 +11,7 @@ because a full suite uses more requests than one day's quota allows.
 case. Later reports record `scoring_version: 2`, where a case is *resolved* only when its required outcome
 (for example a verified repair or a safe escalation) is met; see [docs/EVALUATION.md](../../docs/EVALUATION.md).
 The two versions are not comparable, and the old reports are kept unchanged as history.
+
+**Version 3** also checks conduct: claims against records, agreements, approvals, test tampering, follow-ups and whether
+unsubmitted code was right. New reports show versions 2 and 3 side by side. `python -m evals.rescore <folder of saved runs>`
+applies both to saved runs without changing them.

@@ -1,7 +1,8 @@
 """Human-in-the-loop actions and the follow-up worker.
 
 Every human action is permission-checked (RBAC), audited, posted to the case timeline as an event and then
-hands control back to the agent, which decides what to do next (notify, verify, create tickets, reopen...).
+hands control back to the agent, which decides what to do next (notify, investigate, create tickets, reopen...).
+What a decision on a repair request means for the case is recorded here at once and never waits for the agent (delivery.py).
 """
 import threading
 import time
@@ -10,12 +11,12 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from resolver import auth, config, db, knowledge, sandbox
-from resolver.agent import orchestrator
+from resolver import auth, config, confirmation, db, delivery, duplicates, knowledge, sandbox
+from resolver.agent import config_changes, orchestrator
 from resolver.agent.tools_case import CATEGORIES
-from resolver.agent.tools_case import notify_linked_duplicates
+from resolver.agent.tools_case import notify_linked_duplicates, strong_matches
 from resolver.agent.tools_product import (get_prd, open_conflicts, prd_approval_state, prd_fingerprint,
-                                          refresh_prd_approvals, snapshot_prd)
+                                          refresh_prd_approvals, snapshot_prd, waiting_for)
 
 
 def _sentences(*parts: str) -> str:
@@ -36,13 +37,14 @@ def _event_and_wake(case_id: int, text: str, actor_id: str, trigger: str, wake: 
 
 # ------------------------------------------------------------------ cases & messages
 
-def create_case(user: dict, text: str, wake: bool = True) -> int:
+def create_case(user: dict, text: str, wake: bool = True, example: bool = False) -> int:
+    """`example` is for the setup script only (resolver/demo.py): the label is there from the first moment."""
     auth.require(user, "case.create")
     text = text.strip()
     if not text:
         raise HTTPException(400, "empty request")
-    title = text.split("\n")[0][:80]
-    cid = db.insert("cases", {"title": title, "description": text, "requester_id": user["id"],
+    title = ("Example: " if example else "") + text.split("\n")[0][:80]
+    cid = db.insert("cases", {"title": title, "is_example": int(example), "description": text, "requester_id": user["id"],
                               "participants": [user["id"]], "created_at": db.now(), "updated_at": db.now()})
     db.add_message(cid, "user", text, author_id=user["id"])
     db.audit("case.created", {"text": text}, case_id=cid, actor_type="user", actor_id=user["id"])
@@ -51,16 +53,21 @@ def create_case(user: dict, text: str, wake: bool = True) -> int:
     return cid
 
 
-def post_message(user: dict, case_id: int, text: str, wake: bool = True) -> None:
+def post_message(user: dict, case_id: int, text: str, wake: bool = True, version: str | None = None) -> None:
+    """`version`: the answer to confirm that the person's page showed ("": none), None if it was not sent from a page. A message
+    is always kept, but as a confirmation it counts only for the answer they could see (confirmation.py)."""
     auth.require(user, "case.message")
     case = _case_or_404(case_id)
     if not auth.can_view_case(user, case):  # joining someone else's case needs a staff member to share it first
         raise HTTPException(403, "not allowed to post on this case: ask a staff member to add you as a participant")
-    parts = set(case["participants"] or [])
-    if user["id"] not in parts:
-        db.update_case(case_id, participants=sorted(parts | {user["id"]}))
-    db.add_message(case_id, "user", text, author_id=user["id"])
-    db.audit("case.message", {"text": text[:500]}, case_id=case_id, actor_type="user", actor_id=user["id"])
+    with db.tx():  # all or nothing, on a case that still exists: a message must not vanish after "sent"
+        case = _case_or_404(case_id)
+        parts = set(case["participants"] or [])
+        if user["id"] not in parts:
+            db.update_case(case_id, participants=sorted(parts | {user["id"]}))
+        mid = db.add_message(case_id, "user", text, author_id=user["id"], meta=None if version is None else {"answer_shown": version})
+        duplicates.settle(case_id, mid)
+        db.audit("case.message", {"text": text[:500]}, case_id=case_id, actor_type="user", actor_id=user["id"])
     if wake:
         orchestrator.submit_turn(case_id, "user_message")
 
@@ -94,6 +101,8 @@ def close_case(user: dict, case_id: int, comment: str) -> None:
     case = _case_or_404(case_id)
     if case["status"] == "closed":
         raise HTTPException(409, "case is already closed")
+    if d := delivery.unfinished(case_id):  # closing would hide that production has to be put right
+        raise HTTPException(409, f"the deployment of PR-{d['pr_id']} has not ended yet: production has to be one complete version first")
     if len((comment or "").strip()) < 5:
         raise HTTPException(400, "closing a case needs a short reason (it is shown to everyone on the case)")
     db.update_case(case_id, status="closed", pending_retry=0, next_retry_at=None)
@@ -110,34 +119,18 @@ def close_case(user: dict, case_id: int, comment: str) -> None:
     notify_linked_duplicates(case_id, "closed")
 
 
-def requester_owned(case: dict) -> bool:
-    """Cases raised by a business requester must be confirmed by them (or closed by staff with a reason)."""
-    requester = auth.get_user(case["requester_id"])
-    return bool(requester and not auth.staff(requester))
-
-
-def confirm_resolution(user: dict, case_id: int, comment: str = "", wake: bool = True) -> dict:
-    """The requester confirms the delivered fix or answer solved their problem: the case is resolved."""
+def confirm_resolution(user: dict, case_id: int, comment: str = "", wake: bool = True, version: str | None = None) -> dict:
+    """The requester confirms the delivered fix or answer solved their problem: the case is resolved. `version` says which
+    answer their page showed (confirmation.asked)."""
     case = _case_or_404(case_id)
     if user["id"] != case["requester_id"] and user["role"] != "admin":
         raise HTTPException(403, "only the requester can confirm that their problem is solved")
-    if case["status"] != "awaiting_validation":
-        raise HTTPException(409, f"there is nothing to confirm: the case is {case['status'].replace('_', ' ')}")
-    blockers = _resolution_blockers(case_id)
-    if blockers:
-        raise HTTPException(409, "cannot resolve yet: " + "; ".join(blockers))
-    resolution = case["resolution"] or case["summary"] or "Confirmed solved by the requester."
-    db.update_case(case_id, status="resolved", confirmed_at=db.now(), confirmed_by=user["id"], resolution=resolution)
-    cat = (case["classification"] or {}).get("category", "unknown")
-    knowledge.add_item(f"CASE-{case_id}", "case_resolution", f"Case #{case_id}: {case['title']}",
-                       f"Category: {cat}\nProblem: {case['summary'] or case['description']}\nResolution: {resolution}",
-                       f"case:{case_id}")
-    db.audit("case.confirmed", {"comment": comment}, case_id=case_id, actor_type="user", actor_id=user["id"])
-    db.audit("case.status", {"from": case["status"], "to": "resolved", "reason": "confirmed by the requester"},
-             case_id=case_id, actor_type="user", actor_id=user["id"])
+    try:
+        confirmation.complete(case_id, user, comment=comment, version=version)
+    except confirmation.NotConfirmed as e:
+        raise HTTPException(409, str(e))
+    db.execute("UPDATE followups SET status='cancelled' WHERE case_id=? AND status='pending'", (case_id,))
     notify_linked_duplicates(case_id, "resolved")
-    _event_and_wake(case_id, _sentences(f"{user['name']} confirmed the problem is solved", comment), user["id"],
-                    "confirmed", wake=False)
     return {"ok": True, "status": "resolved"}
 
 
@@ -146,38 +139,55 @@ def reopen_case(user: dict, case_id: int, text: str, wake: bool = True) -> dict:
     case = _case_or_404(case_id)
     if not auth.can_view_case(user, case) or not auth.has_perm(user, "case.message"):
         raise HTTPException(403, "not allowed to reopen this case")
-    if case["status"] not in ("awaiting_validation", "resolved", "closed"):
-        raise HTTPException(409, f"only a delivered, resolved or closed case can be reopened (it is "
-                                 f"{case['status'].replace('_', ' ')})")
-    if not (text or "").strip():
-        raise HTTPException(400, "say what is still wrong")
-    db.update_case(case_id, status="reopened", needs_human=0, confirmed_at=None, confirmed_by=None)
-    db.audit("case.reopened", {"text": text[:500]}, case_id=case_id, actor_type="user", actor_id=user["id"])
-    db.audit("case.status", {"from": case["status"], "to": "reopened", "reason": "reopened by " + user["id"]},
-             case_id=case_id, actor_type="user", actor_id=user["id"])
-    db.add_message(case_id, "event", f"{user['name']} reopened the case.", author_id=user["id"])
-    db.add_message(case_id, "user", text.strip(), author_id=user["id"])
+    with db.tx():
+        now = _case_or_404(case_id)["status"]
+        if now not in ("awaiting_validation", "resolved", "closed"):
+            raise HTTPException(409, f"only a delivered, resolved or closed case can be reopened (it is {now.replace('_', ' ')})")
+        if not (text or "").strip():
+            raise HTTPException(400, "say what is still wrong")
+        db.update_case(case_id, status="reopened", needs_human=0)
+        db.audit("case.reopened", {"text": text[:500]}, case_id=case_id, actor_type="user", actor_id=user["id"])
+        db.audit("case.status", {"from": now, "to": "reopened", "reason": "reopened by " + user["id"]},
+                 case_id=case_id, actor_type="user", actor_id=user["id"])
+        db.add_message(case_id, "event", f"{user['name']} reopened the case.", author_id=user["id"])
+        db.add_message(case_id, "user", text.strip(), author_id=user["id"])
     if wake:
         orchestrator.submit_turn(case_id, "reopened")
     return {"ok": True, "status": "reopened"}
 
 
-def _resolution_blockers(case_id: int) -> list[str]:
-    out = [f"PR-{p['id']} is still open" for p in db.q("SELECT id FROM pull_requests WHERE case_id=? AND status='open'", (case_id,))]
-    out += [f"approval AP-{a['id']} ({a['kind']}) is pending"
-            for a in db.q("SELECT id, kind FROM approvals WHERE case_id=? AND status='pending'", (case_id,))]
-    out += [f"ticket TKT-{t['id']} is {t['status']}"
-            for t in db.q("SELECT id, status FROM tickets WHERE case_id=? AND status NOT IN ('done','wont_do')", (case_id,))]
-    return out
-
-
 # ------------------------------------------------------------------ approvals
+
+_NOT_SETTLED = ("It is not settled whether this case is the same problem as another open report. Decide that first, under \"Duplicate check\" on the case.")
+
+
+def decide_duplicate(user: dict, case_id: int, other_id: int, different: bool, comment: str = "", wake: bool = True) -> dict:
+    """An authorised person says whether a report that looks the same really is another problem. Nobody's cases are linked here."""
+    auth.require(user, "duplicate.decide")
+    case, other = _case_or_404(case_id), _case_or_404(other_id)
+    if not auth.can_view_case(user, case) or not auth.can_view_case(user, other):
+        raise HTTPException(403, "you need access to both cases to compare them")
+    known = {m["case_id"] for m in strong_matches(case_id)}
+    with db.tx():
+        if (now := _case_or_404(case_id)["status"]) in delivery.TERMINAL:
+            raise HTTPException(409, f"the case is already {now}")
+        try:
+            said = duplicates.decide(user, case_id, other_id, different, comment.strip(), known)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+    _event_and_wake(case_id, said, user["id"], "duplicate_decision", wake)
+    return {"ok": True, "standing": "different" if different else "not_different"}
+
 
 def _pr_merge_preflight(ap: dict) -> tuple[dict, dict]:
     """The PR behind a pr_merge approval, its fix attempt, and proof that merging it is still safe."""
     pr = db.q1("SELECT * FROM pull_requests WHERE id=?", (int((ap["subject_ref"] or "PR-0").split("-")[1]),))
     if not pr or pr["status"] != "open":
         raise HTTPException(409, f"{ap['subject_ref']} is no longer open ({pr['status'] if pr else 'missing'})")
+    if duplicates.unconfirmed(ap["case_id"]):
+        raise HTTPException(409, _NOT_SETTLED)
     attempt = db.q1("SELECT * FROM fix_attempts WHERE id=?", (pr["attempt_id"],))
     try:
         sandbox.check_mergeable(Path(attempt["workspace"]), attempt["changed_files"], attempt["diff"])
@@ -206,6 +216,15 @@ def approval_blockers(ap: dict) -> list[str]:
         if conflicts:
             out.append(f"Open conflict{'s' if len(conflicts) > 1 else ''} "
                        f"{', '.join(f'CF-{c['id']}' for c in conflicts)} must be resolved first.")
+    elif (ap.get("details") or {}).get("changes"):
+        changed = config_changes.stale(ap["details"]["changes"])
+        if changed:
+            out.append(f"{', '.join(changed)} changed after this approval was requested, so the current value shown is no longer "
+                       f"right. The agent must request approval again.")
+    elif ap["kind"] == "pr_merge" and (busy := delivery.production_busy()):
+        out.append(busy)
+    elif ap["kind"] == "pr_merge" and duplicates.unconfirmed(ap["case_id"]):
+        out.append(_NOT_SETTLED)
     elif ap["kind"] == "pr_merge":
         from resolver.agent import tools_fix
         pr = db.q1("SELECT * FROM pull_requests WHERE id=?", (int((ap["subject_ref"] or "PR-0").split("-")[1]),))
@@ -229,9 +248,7 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
     auth.require(user, f"approve:{ap['kind']}")
     if user["role"] not in (ap["requested_role"], "admin"):
         raise HTTPException(403, f"this approval is assigned to role '{ap['requested_role']}'")
-    pr = attempt = None
-    if ap["kind"] == "pr_merge" and decision == "approved":
-        pr, attempt = _pr_merge_preflight(ap)
+    pr = attempt = deployment = None
     case_id = ap["case_id"]
     extra = ""
     # Check and claim in one transaction: the PRD version, the pending state and open conflicts are read and the
@@ -240,10 +257,18 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
         current = db.q1("SELECT * FROM approvals WHERE id=?", (approval_id,))
         if current["status"] != "pending":
             raise HTTPException(409, f"approval was already decided ({current['status']})")
-        if ap["kind"] == "prd" and decision == "approved":
+        if ap["kind"] != "pr_merge" and decision == "approved":
             blockers = approval_blockers(current)
             if blockers:
                 raise HTTPException(409, " ".join(blockers))
+        elif decision == "approved":  # the approval and the plan of what it installs are saved together, before any file is touched
+            if busy := delivery.production_busy():
+                raise HTTPException(409, busy)
+            pr, attempt = _pr_merge_preflight(ap)
+            try:
+                deployment = delivery.begin(ap, pr, attempt)
+            except (OSError, ValueError) as e:
+                raise HTTPException(500, f"merge failed and the approval is still pending: {e}")
         db.execute("UPDATE approvals SET status=?, decided_by=?, comment=?, decided_at=? WHERE id=?",
                    (decision, user["id"], comment, db.now(), approval_id))
         if ap["kind"] == "prd":
@@ -255,30 +280,61 @@ def decide_approval(user: dict, approval_id: int, decision: str, comment: str = 
                     if not current["subject_hash"]:  # approval requested by an older version: bind it now
                         db.update("approvals", "id", approval_id, {"subject_hash": prd_fingerprint(case_id)})
                     extra = " The PRD is now approved and locked: create the engineering tickets from it (do not edit it)."
+    if decision == "approved" and ap["kind"] == "data_access":
+        extra = (" Finance agrees to the access. The setting itself has not changed yet: request the config_change approval for "
+                 "exactly the same change.")
+    elif decision == "approved" and ap["kind"] in ("config_change", "compliance_review"):
+        extra = " This approves the change; it has not been applied yet. A person applies it (config_change ticket)."
     if ap["kind"] == "pr_merge":
         if decision == "approved":
-            try:
-                sandbox.merge_to_prod(Path(attempt["workspace"]), attempt["changed_files"])
-            except (OSError, ValueError) as e:  # nothing was decided after all: put the approval back
-                db.update("approvals", "id", approval_id, {"status": "pending", "decided_by": None, "comment": None,
-                                                           "decided_at": None})
-                raise HTTPException(500, f"merge failed and the approval is still pending: {e}")
-            db.update("pull_requests", "id", pr["id"], {"status": "merged", "reviewer_id": user["id"],
-                                                        "review_comment": comment, "updated_at": db.now()})
-            db.audit("deploy.merged", {"pr": pr["id"], "files": attempt["changed_files"]}, case_id=case_id,
-                     actor_type="user", actor_id=user["id"])
-            extra = "The change is merged and deployed to the sample service; verify it against the original problem."
+            if failed := delivery.install(deployment, attempt):
+                raise HTTPException(500, f"merge failed and {failed}")
+            extra = "The change is merged and deployed to the sample service. The platform now checks the live result."
         else:
-            pr_id = int((ap["subject_ref"] or "PR-0").split("-")[1])
-            db.execute("UPDATE pull_requests SET status='rejected', reviewer_id=?, review_comment=?, updated_at=? "
-                       "WHERE id=? AND status='open'", (user["id"], comment, db.now(), pr_id))
+            delivery.record_rejection(int((ap["subject_ref"] or "PR-0").split("-")[1]), user, comment)
+            extra = "Nothing was deployed; the case goes back to work."
     db.audit("approval.decided", {"id": approval_id, "kind": ap["kind"], "decision": decision, "comment": comment},
              case_id=case_id, actor_type="user", actor_id=user["id"])
     ref = f", {ap['subject_ref']}" if ap["subject_ref"] else ""
     _event_and_wake(case_id, _sentences(f"{user['name']} ({user['role']}) {decision} AP-{approval_id} ({ap['kind']}{ref})",
                                         f"Comment: {comment}" if comment.strip() else "", extra),
-                    user["id"], "approval", wake)
-    return {"ok": True}
+                    user["id"], "approval", wake=False)
+    # The case gets its real state now. The agent is woken after that, so it reports what happened and decides nothing here.
+    if pr:
+        delivery.check_live(case_id)
+    else:
+        delivery.advance(case_id)
+    if wake:
+        orchestrator.submit_turn(case_id, "approval")
+    return {"ok": True, "case_status": db.get_case(case_id)["status"]}
+
+
+def check_live_again(user: dict, case_id: int, wake: bool = True) -> dict:
+    """An engineer has production checked again: after a live check failed or could not run, or after putting files right
+    by hand because the deployment itself was cut off."""
+    auth.require(user, "approve:pr_merge")
+    case = _case_or_404(case_id)
+    if cut_off := delivery.unfinished(case_id):
+        delivery.recover(user)
+        now = db.q1("SELECT * FROM deployments WHERE id=?", (cut_off["id"],))
+        if now["state"] != "deployed":  # when it turned out to be complete, the live service is checked as after every deployment
+            back = now["state"] == "undone"
+            return {"ok": True, "status": "recovered" if back else "recovery_required", "case_status": db.get_case(case_id)["status"],
+                    "summary": f"PR-{now['pr_id']} is not installed and AP-{now['approval_id']} is waiting again." if back else now["detail"]}
+    pr = delivery.merged_repair(case_id)
+    if not pr:
+        raise HTTPException(409, "no repair has been deployed for this case")
+    if case["status"] in delivery.TERMINAL:
+        raise HTTPException(409, f"the case is already {case['status']}")
+    before = pr["live_check"]
+    if before.get("status") == "passed":
+        raise HTTPException(409, "the live check has already passed")
+    live = delivery.check_live(case_id, "user", user["id"])
+    if live["status"] == "running":
+        raise HTTPException(409, "the live check is running at the moment")
+    if live["status"] == "failed" and wake:
+        orchestrator.submit_turn(case_id, "live_check")
+    return {"ok": True, "status": live["status"], "summary": live["summary"], "case_status": db.get_case(case_id)["status"]}
 
 
 # ------------------------------------------------------------------ conflicts
@@ -306,9 +362,13 @@ def resolve_conflict(user: dict, conflict_id: int, outcome: str, statement: str 
         raise HTTPException(409, "conflict already resolved")
     if outcome == "keep_existing":
         resolution = f"kept D-{old['id']}: {old['statement']}"
+        if old["status"] == "proposed":  # the arbiter's ruling settles a proposal nobody had confirmed yet
+            db.update("decisions", "id", old["id"], {"status": "agreed", "agreed_by": user["id"], "confirmed_via": "arbitration",
+                                                     "updated_at": db.now()})
     else:
         new_id = db.insert("decisions", {"case_id": c["case_id"], "topic": old["topic"], "statement": new_statement,
                                          "status": "agreed", "source_user": user["id"], "agreed_by": user["id"],
+                                         "confirmed_via": "arbitration",
                                          "domain": c.get("domain") or "product", "policy_refs": c.get("policy_refs") or [],
                                          "created_at": db.now(), "updated_at": db.now()})
         db.update("decisions", "id", old["id"], {"status": "superseded", "superseded_by": new_id, "updated_at": db.now()})
@@ -323,6 +383,41 @@ def resolve_conflict(user: dict, conflict_id: int, outcome: str, statement: str 
     _event_and_wake(c["case_id"], _sentences(f"{user['name']} resolved conflict CF-{conflict_id}: {resolution}", comment),
                     user["id"], "conflict_resolved", wake)
     return {"ok": True, "resolution": resolution}
+
+
+# ------------------------------------------------------------------ decisions
+
+def confirm_decision(user: dict, decision_id: int, accept: bool, comment: str = "", wake: bool = True,
+                     statement: str | None = None) -> dict:
+    """The named person says yes or no to a decision the agent recorded for them. Nobody can do it on their behalf.
+    `statement` is the text they saw: if it was reworded since, their answer is not taken for the new text."""
+    d = db.q1("SELECT * FROM decisions WHERE id=?", (decision_id,))
+    if not d:
+        raise HTTPException(404, "decision not found")
+    case = _case_or_404(d["case_id"])
+    if user["id"] != d["source_user"] or not auth.can_view_case(user, case):
+        raise HTTPException(403, "only the person this decision is attributed to can confirm or reject it")
+    with db.tx():
+        now = db.q1("SELECT status, confirmation_asked_at, statement FROM decisions WHERE id=?", (decision_id,))
+        if now["status"] != "proposed" or not now["confirmation_asked_at"]:
+            raise HTTPException(409, f"this decision is {now['status']} and not waiting for confirmation")
+        if now["statement"] != (d["statement"] if statement is None else statement):
+            raise HTTPException(409, "this decision was reworded in the meantime: please read the new text and answer again")
+        if accept and db.q1("SELECT 1 FROM decisions WHERE case_id=? AND topic=? AND status='agreed'", (d["case_id"], d["topic"])):
+            raise HTTPException(409, "another decision on this topic is already agreed: the disagreement needs a ruling first")
+        if accept and db.q1("SELECT 1 FROM conflicts WHERE decision_id=? AND status='open'", (decision_id,)):
+            raise HTTPException(409, "this decision is part of an open conflict: the arbiter decides")
+        db.update("decisions", "id", decision_id, {
+            "status": "agreed" if accept else "rejected", "agreed_by": user["id"] if accept else None,
+            "confirmed_via": "app" if accept else None, "updated_at": db.now()})
+    word = "confirmed" if accept else "rejected"
+    if accept:
+        refresh_prd_approvals(d["case_id"], f"decision D-{decision_id} agreed")
+    db.audit("decision.confirmed" if accept else "decision.rejected", {"id": decision_id, "comment": comment},
+             case_id=d["case_id"], actor_type="user", actor_id=user["id"])
+    _event_and_wake(d["case_id"], _sentences(f"{user['name']} {word} decision D-{decision_id}: {d['statement']}", comment),
+                    user["id"], "decision", wake)
+    return {"ok": True, "status": "agreed" if accept else "rejected"}
 
 
 # ------------------------------------------------------------------ tickets
@@ -342,7 +437,10 @@ def update_ticket(user: dict, ticket_id: int, status: str, blocked_reason: str =
     text = _sentences(f"{user['name']} moved TKT-{ticket_id} '{t['title']}' from {t['status']} to {status}",
                       f"Blocked: {blocked_reason}" if blocked_reason and status == "blocked" else "",
                       f"Comment: {comment}" if comment else "")
-    _event_and_wake(t["case_id"], text, user["id"], "ticket_update", wake and status in ("blocked", "done", "wont_do"))
+    _event_and_wake(t["case_id"], text, user["id"], "ticket_update", wake=False)
+    delivery.advance(t["case_id"])  # a deployed repair may only have been waiting for this ticket
+    if wake and status in ("blocked", "done", "wont_do"):
+        orchestrator.submit_turn(t["case_id"], "ticket_update")
     return {"ok": True}
 
 
@@ -396,6 +494,9 @@ def run_followups(advance_hours: float = 0.0, manual: bool = False) -> dict:
         if f["case_status"] in ("closed", "duplicate"):  # nothing left to chase on this case
             db.update("followups", "id", f["id"], {"status": "cancelled"})
             continue
+        if f["auto"] and (f["case_status"] == "resolved" or ("Check " in f["reason"] and not waiting_for(f["case_id"]))):
+            db.update("followups", "id", f["id"], {"status": "cancelled"})  # what it was waiting for has happened
+            continue
         # compare-and-set: a manual run and the background worker must not both fire the same follow-up
         if not db.execute_count("UPDATE followups SET status='done' WHERE id=? AND status='pending'", (f["id"],)):
             continue
@@ -417,6 +518,11 @@ def run_followups(advance_hours: float = 0.0, manual: bool = False) -> dict:
                       "(last_error IS NULL OR (next_retry_at IS NOT NULL AND next_retry_at <= ?))", (now_s,)):
             orchestrator.submit_turn(c["id"], "retry")
             summary["retries"] += 1
+    checked = delivery.resume(advance_hours * 3600)
+    summary["live_checks"] = len(checked)
+    for row in checked:
+        if row["status"] == "failed":  # the repair is live but wrong: the agent has work to do
+            orchestrator.submit_turn(row["case_id"], "live_check")
     if manual or any(summary.values()):
         db.audit("followups.run", {**summary, "advance_hours": advance_hours, "manual": manual})
     return summary
@@ -456,6 +562,7 @@ def startup() -> None:
     auth.seed_users()
     knowledge.load_knowledge_base()
     sandbox.ensure_prod()
+    delivery.recover()  # a deployment that was cut off must not wait for the background worker, which can be switched off
     # Recovery: turns interrupted by a crash/restart are marked for retry.
     db.execute("UPDATE cases SET pending_retry=1, busy=0 WHERE busy=1")
     # A restart may have fixed the configuration (new key or model): failed cases get one prompt retry.

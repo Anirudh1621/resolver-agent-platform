@@ -29,6 +29,8 @@ there here all any some more most other such only own same up down out off again
 AUTHORITY = {"policy": 4, "lesson": 3, "doc": 2, "prd": 2, "past_bug": 2, "case_resolution": 1}
 RRF_K = 60
 DUPLICATE_THRESHOLD = 0.3
+PREVIEW = 1500   # characters of an item in a search result; item() gives all of it
+MATCHED = 1500   # characters of a solution that count for similarity: a long one must not hide that two problems are the same
 
 
 def tokenize(text: str) -> list[str]:
@@ -128,14 +130,13 @@ def _parse_front_matter(text: str) -> tuple[dict, str]:
 def load_knowledge_base(kb_dir: Path | None = None) -> int:
     """(Re)load markdown documents from knowledge_base/. Items learned at runtime are kept."""
     kb_dir = kb_dir or config.settings.kb_dir
-    db.execute("DELETE FROM knowledge WHERE source LIKE 'kb:%'")
-    count = 0
+    rows = []
     for path in sorted(kb_dir.rglob("*.md")):
         meta, body = _parse_front_matter(path.read_text(encoding="utf-8"))
         kind = meta.get("kind", "doc")
         title_match = re.search(r"^# (.+)$", body, re.M)
         title = meta.get("title") or (title_match.group(1).strip() if title_match else path.stem)
-        db.insert("knowledge", {
+        rows.append({
             "id": meta.get("id", path.stem), "kind": kind, "title": title, "content": body.strip(),
             "source": f"kb:{path.relative_to(kb_dir).as_posix()}",
             "authority": int(meta.get("authority", AUTHORITY.get(kind, 2))),
@@ -143,8 +144,11 @@ def load_knowledge_base(kb_dir: Path | None = None) -> int:
             "updated_at": meta.get("updated", db.now()[:10]),
             "meta": json.dumps(meta),
         })
-        count += 1
-    return count
+    with db.tx():  # in one step: another process that starts now waits, and no reader sees an empty knowledge base
+        db.execute("DELETE FROM knowledge WHERE source LIKE 'kb:%'")
+        for row in rows:
+            db.insert("knowledge", row)
+    return len(rows)
 
 
 def add_item(item_id: str, kind: str, title: str, content: str, source: str) -> None:
@@ -153,11 +157,52 @@ def add_item(item_id: str, kind: str, title: str, content: str, source: str) -> 
                (item_id, kind, title, content, source, AUTHORITY.get(kind, 2), db.now()[:10]))
 
 
+# ------------------------------------------------------------------ shortening, never silently
+
+def excerpt(text: str, limit: int, ends: bool = True) -> str:
+    """At most `limit` characters. What is missing is said in its place, and the end stays, because a solution often closes
+    with the decisive step. ends=False keeps only the beginning."""
+    if len(text) <= limit:
+        return text
+    room = limit - 38  # for the note about the gap
+    head = re.sub(r"\s\S{0,30}$", "", text[:room * 3 // 5 if ends else room])  # whole words, if they are not extremely long
+    tail = re.sub(r"^\S{0,30}\s", "", text[len(text) - (room - len(head)):]) if ends else ""
+    return f"{head} [... {len(text) - len(head) - len(tail)} characters left out ...] {tail}".rstrip()
+
+
+def ending(text: str, limit: int) -> str:
+    """The last part of a long output (that is where a run says why it failed), and how much came before it."""
+    if len(text) <= limit:
+        return text
+    tail = text[len(text) - (limit - 60):]  # room for the note
+    return f"[... {len(text) - len(tail)} earlier characters left out ...]\n{tail}"
+
+
+def preview(item: dict, limit: int = PREVIEW) -> str:
+    """The content of an item in at most `limit` characters. A solved case keeps its solution, however long the problem was described."""
+    text = item["content"]
+    problem, mark, solution = text.partition("\nResolution: ")
+    if len(text) <= limit or item["kind"] != "case_resolution" or not mark:
+        return excerpt(text, limit, ends=item["kind"] in ("case_resolution", "lesson", "past_bug"))
+    room = limit - len(mark)
+    problem = excerpt(problem, max(room // 3, room - len(solution)))
+    return problem + mark + excerpt(solution, room - len(problem))
+
+
+def item(item_id: str, allow=None) -> dict | None:
+    """One complete item, or None if it does not exist or the reader may not see it."""
+    if db.fault_enabled("kb_unavailable"):
+        raise RuntimeError("knowledge store unavailable (injected fault)")
+    row = db.q1("SELECT * FROM knowledge WHERE id=? COLLATE NOCASE", (item_id,))
+    return row if row and (allow is None or allow(row)) else None
+
+
 # ------------------------------------------------------------------ search
 
 def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic: bool = True,
-           allow=None) -> list[dict]:
-    """Hybrid search. `allow(row) -> bool` removes items the reader may not see *before* ranking (see access.py)."""
+           allow=None, chars: int | None = PREVIEW) -> list[dict]:
+    """Hybrid search. `allow(row) -> bool` removes items the reader may not see *before* ranking (see access.py).
+    `chars`: how much of each item is returned (None: all of it)."""
     if db.fault_enabled("kb_unavailable"):
         raise RuntimeError("knowledge store unavailable (injected fault)")
     rows = db.q("SELECT * FROM knowledge")
@@ -201,7 +246,7 @@ def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic:
                         "semantic_rank": semantic_ranks.get(doc_id),
                         "semantic": round(semantic[doc_id], 3) if doc_id in semantic else None,
                         "matched_terms": sorted(q_set & set(corpus.counts[doc_id]))[:12]},
-            "content": r["content"][:1500],
+            "content": r["content"] if chars is None else preview(r, chars),
         })
     results.sort(key=lambda x: -x["_rank"])
     top = results[0]["_rank"] if results else 1.0
@@ -210,20 +255,30 @@ def search(query: str, kinds: list[str] | None = None, k: int = 5, use_semantic:
     return results[:k]
 
 
-def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4, allow=None,
-                  hidden: str = "drop") -> list[dict]:
+def as_reported(case: dict) -> str:
+    """The words a case was created with (its title is the first line). Unlike title and summary, the agent cannot change them."""
+    return f"{case['description'].split(chr(10))[0][:80]} {case['description']}"
+
+
+def similar_cases(text: str, exclude_case_id: int | None = None, k: int | None = 4, allow=None,
+                  hidden: str = "drop", original: bool = False) -> list[dict]:
     """Duplicate / recurring-issue detection. Similarity is TF-IDF cosine over each case's request, summary and
     resolution, so the threshold is stable and explainable; `likely_duplicate` marks strong matches and
     `matched_terms` shows why. The agent still decides (mark_duplicate) and must explain its reasoning.
 
     `allow(case) -> bool` says which cases the reader may see. Others are dropped (`hidden='drop'`), or listed
     without any of their content (`hidden='redact'`: id, status and similarity only) so the agent can still link a
-    duplicate without learning, or repeating, what another requester wrote."""
+    duplicate without learning, or repeating, what another requester wrote.
+
+    Labelled example cases and real work never match each other: a real report must not end as a duplicate of a demo.
+
+    `original`: compare the reports as they were written, without what the agent added later. k=None: all of them."""
     cases = db.q("SELECT id, title, description, summary, status, classification, resolution, requester_id, "
-                 "participants FROM cases")
+                 "participants FROM cases WHERE is_example = COALESCE((SELECT is_example FROM cases WHERE id=?), 0)",
+                 (exclude_case_id,))
     if allow is not None and hidden == "drop":
         cases = [c for c in cases if c["id"] == exclude_case_id or allow(c)]
-    docs = [(str(c["id"]), f"{c['title']} {c['description']} {c['summary']} {c['resolution']}")
+    docs = [(str(c["id"]), as_reported(c) if original else f"{c['title']} {c['description']} {c['summary']} {c['resolution'][:MATCHED]}")
             for c in cases if c["id"] != exclude_case_id]
     if not docs:
         return []
@@ -245,5 +300,5 @@ def similar_cases(text: str, exclude_case_id: int | None = None, k: int = 4, all
                     "category": (c["classification"] or {}).get("category"), "score": round(score, 3),
                     "likely_duplicate": score >= DUPLICATE_THRESHOLD,
                     "matched_terms": sorted(set(q_terms) & set(corpus.counts[cid]))[:10],
-                    "summary": (c["summary"] or c["description"])[:300], "resolution": c["resolution"][:300]})
+                    "summary": (c["summary"] or c["description"])[:300], "resolution": excerpt(c["resolution"], 300) if c["status"] == "resolved" else ""})
     return out

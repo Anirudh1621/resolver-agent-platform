@@ -6,7 +6,11 @@ nothing about the path is hard-coded. The orchestrator only enforces budgets, sa
   - per-case lock (one turn at a time; input that arrives mid-turn triggers another turn afterwards)
   - step and wall-clock budgets per turn, loop detection for repeated identical calls
   - LLM failures -> input is kept, case retried with back-off (or not at all when retrying cannot help)
-  - replies that follow fix work are checked once against the recorded test / PR facts before they are sent
+  - every reply is checked against the recorded state before it is sent (resolver/claims.py): contradictions are
+    rewritten once by the model and, if they remain, replaced by a reply made of recorded facts only. On an unsolved
+    problem a sentence that could be taken for a result is rewritten in the same step, or taken out
+  - an answer without text does not end the work: the model is asked once more, or the next round goes on
+  - when a round ends: an exhausted repair is handed to engineering, and a waiting case gets a scheduled check
   - every LLM call and tool call is logged (tokens, latency, cost, result) for observability and audit
 """
 import json
@@ -18,7 +22,7 @@ from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
-from resolver import config, db
+from resolver import claims, config, db, delivery
 from resolver.agent import registry
 from resolver.agent import tools_case, tools_fix, tools_investigation, tools_product  # noqa: F401  (register tools)
 from resolver.agent.context import build_messages
@@ -30,8 +34,10 @@ _executor = ThreadPoolExecutor(max_workers=config.settings.agent_concurrency, th
 _inflight: set[Future] = set()  # background turns not finished yet (see wait_for_background_turns)
 _inflight_guard = threading.Lock()
 # Tools whose outcome the requester most needs reported exactly (tests, PRs, escalation).
-FIX_TOOLS = {"propose_fix", "run_tests", "verify_fix", "open_pull_request", "escalate_to_engineering"}
+FIX_TOOLS = {"propose_fix", "run_tests", "verify_fix", "open_pull_request", "escalate_to_engineering", "correct_test"}
 MAX_BACKOFF_S = 3600
+DECIDE_BY_STEP = 4      # a likely duplicate nobody has judged is brought up once more after this many steps
+REMIND_AFTER = 3        # and a refused action after this many further steps
 
 
 def _lock_for(case_id: int) -> threading.Lock:
@@ -86,7 +92,7 @@ def run_turn(case_id: int, trigger: str = "user_message") -> None:
         new_input_rounds = continuations = 0
         while True:
             db.update_case(case_id, pending_retry=0)
-            exhausted = _run_turn_once(case_id, trigger)
+            exhausted = _run_turn_once(case_id, trigger, continuations < config.settings.max_continuations)
             case = db.get_case(case_id)
             if case["last_error"]:
                 break
@@ -101,6 +107,10 @@ def run_turn(case_id: int, trigger: str = "user_message") -> None:
                                                  f"round used up its step budget. Pick up where you left off; if you are "
                                                  f"waiting for an answer from a person, just say so.")
             else:
+                if exhausted:  # out of rounds too: do what a normal end of a round does
+                    tools_fix.settle(case_id, None)
+                    last = db.q1("SELECT content FROM messages WHERE case_id=? AND author_type='agent' ORDER BY id DESC", (case_id,))
+                    tools_product.ensure_followup(case_id, last["content"] if last else "", None)
                 break
     except Exception as e:  # never leave a case stuck
         db.update_case(case_id, last_error=f"{type(e).__name__}: {e}"[:500], pending_retry=1,
@@ -159,7 +169,7 @@ def _work_facts(case_id: int) -> str:
     """Ground truth from the database: what was actually tested, opened, merged and escalated."""
     attempts = db.q("SELECT id, attempt_no, test_status, regression FROM fix_attempts WHERE case_id=? ORDER BY attempt_no",
                     (case_id,))
-    prs = db.q("SELECT id, status FROM pull_requests WHERE case_id=?", (case_id,))
+    prs = db.q("SELECT id, status, live_check FROM pull_requests WHERE case_id=?", (case_id,))
     escalations = db.q("SELECT id, status FROM tickets WHERE case_id=? AND kind='bug_escalation'", (case_id,))
     lines = []
     for a in attempts:
@@ -169,10 +179,76 @@ def _work_facts(case_id: int) -> str:
                      + (f"verification {v['status']} ({v['summary'][:160]})" if v else "not verified"))
     lines = lines or ["- No fix attempts."]
     lines += [f"- PR-{p['id']}: {p['status']}" + (" (deployed to production)" if p["status"] == "merged" else
-                                                   " (NOT deployed)") for p in prs] \
+                                                   " (was deployed, then removed from production by a reset: NOT installed now)"
+                                                   if p["status"] == "reverted" else " (NOT deployed)")
+              + (f"; live check after the deployment: {p['live_check']['status']} ({p['live_check'].get('summary', '')[:200]})"
+                 if p["live_check"].get("status") else "") for p in prs] \
         or ["- No pull request has been opened. Nothing was deployed."]
     lines += [f"- Escalated to engineering: TKT-{t['id']} ({t['status']})" for t in escalations]
     return "\n".join(lines)
+
+
+def _reminders(case_id: int, step: int, refused: dict, said: set[str]) -> str:
+    """Notes about something the agent left open, each at most once per round. They are added to a tool result, so they cost no extra call."""
+    notes = []
+    if step >= DECIDE_BY_STEP and "duplicate" not in said:
+        said.add("duplicate")
+        if undecided := tools_case.undecided_match(case_id):
+            notes.append(f"not decided yet: {undecided}")
+    for name, (at, why) in list(refused.items()):
+        if step - at >= REMIND_AFTER and name not in said:
+            said.add(name)
+            notes.append(f"{name} was refused {step - at} steps ago, so nothing was recorded: {why[:400]} Do it correctly now if it is still "
+                         f"needed, and never report it as done.")
+    return "".join(f"\n\n[NOTE FROM SYSTEM: {n}]" for n in notes)
+
+
+def _compare_with_records(case_id: int, problems: list) -> str:
+    """The recorded facts a reply is compared with before anyone reads it, and the sentences that contradict them."""
+    ask = ("compare it with these facts recorded by the platform (authoritative):\n" + _work_facts(case_id)
+           + "".join(f"\n- {i['text']}." for i in claims.status_items(case_id))
+           + "\nIf your reply claims anything these facts contradict (tests passing, a pull request existing, a merge or "
+             "deployment, the problem being fixed, an approval requested or given, somebody contacted), rewrite it so it "
+             "is accurate.")
+    if problems:
+        ask += "\nThese sentences are wrong and must be corrected or left out:" + "".join(
+            f"\n- \"{p.sentence[:240]}\" (" + ("a reader can take this for a result, and it is not recorded: " if p.unclear else "") + f"{p.reason})" for p in problems)
+    if any(p.unclear for p in problems):
+        ask += ("\nThe problem is not solved. Say only what you found (with figures, dates or the cause), what you did, what is still open and what "
+                "happens next. Say nothing about the service being right, and nothing for other people that they did not write here.")
+    return ask
+
+
+def _not_finished(case_id: int, resp, text: str, asked: set[str]) -> str:
+    """Why an answer without a tool call does not end the round yet, or an empty text. Each reason is given at most once per round, and
+    the extra call counts as a step, so this can never loop. A reply that is held back is compared with the records in the same call."""
+    empty = not text or _is_tool_call_text(text)
+    if empty and "empty" not in asked:
+        asked.add("empty")
+        db.audit("turn.empty_answer", {"text": text[:300], "finish_reason": resp.finish_reason}, case_id=case_id, ok=False)
+        return ("[SYSTEM EVENT] Your last answer had no text and no valid tool call. If work is left, do the next step now with a tool. Otherwise "
+                "write your reply to the participants in plain language (no code, no tool calls): what you did and what happens next.")
+    why = ""
+    if not empty and "unsubmitted" not in asked and (a := tools_fix.unsubmitted(case_id)):
+        asked.add("unsubmitted")
+        why = (f"[SYSTEM CHECK] Your reply was not sent yet. Repair attempt #{a['attempt_no']} has passed every check, but it is not submitted for "
+                f"review, so nobody can approve it. Call open_pull_request(attempt_id={a['id']}, ...) now. If there is a reason not to, "
+                f"write your reply again and give that reason.")
+    elif not empty and "blocked" not in asked and (a := tools_fix.dead_end(case_id)):
+        asked.add("blocked")
+        why = (f"[SYSTEM CHECK] Your reply was not sent yet. Repair attempt #{a['attempt_no']} is blocked: {a['failure']['detail']}. Another attempt "
+                f"cannot change that, and engineering has not been told. Call escalate_to_engineering now with your findings. If there is a "
+                f"reason not to, write your reply again and give that reason.")
+    return f"{why}\nBefore you write it, {_compare_with_records(case_id, claims.check(case_id, claims.strip_labels(text), for_reader=True))}" if why else ""
+
+
+def _facts_reply(case_id: int, continuing: bool, answered: bool) -> str:
+    """Closes a round for a model that wrote nothing: recorded facts only, so a verified repair is never called 'no conclusion'."""
+    lead = ("I used up the step budget for this round" + (" before I could write a summary." if answered else
+            ", and the AI model did not answer when I asked it for a summary."))
+    return (f"{lead} {claims.safe_reply(case_id)}\n\n"
+            + ("I am continuing automatically." if continuing else
+               "A person has been asked to take a look. Everything I found is on the case. Reply here to let me continue."))
 
 
 def _record_llm_failure(case_id: int, turn_id: str, error: LLMError, step: int) -> None:
@@ -201,32 +277,68 @@ def _record_llm_failure(case_id: int, turn_id: str, error: LLMError, step: int) 
                                   "been notified. Your input is saved: once it is fixed, use Retry.")
 
 
-def _fact_check(llm, messages: list[dict], case_id: int, turn_id: str, draft: str) -> str:
-    """One extra model call, only after fix work: correct claims that contradict what the platform recorded.
+def _review_reply(llm, messages: list[dict], case_id: int, turn_id: str, draft: str, after_fix: bool) -> str:
+    """Compare the draft with the recorded state before anyone reads it.
 
-    Small models sometimes report a fix as done while every attempt failed its tests. The recorded facts are
-    authoritative; the model is asked to keep the reply unless it contradicts them."""
-    messages.append({"role": "user", "content": (
-        "[SYSTEM CHECK] Before your reply is sent, compare it with these facts recorded by the platform "
-        "(authoritative):\n" + _work_facts(case_id) + "\nIf your reply claims anything these facts contradict (tests "
-        "passing, a pull request existing, a merge or deployment, the problem being fixed), rewrite it so it is "
-        "accurate. Otherwise return it unchanged. Output only the reply text.")})
+    At most one extra model call, and none for an ordinary reply without a finding. It happens after fix work (small
+    models sometimes report a fix as done while every attempt failed), when a sentence contradicts the records, or when
+    a business user would get code and file names. The model keeps what is right and corrects the rest. A contradiction
+    that survives the rewrite never reaches the reader: they get the recorded facts instead. A sentence that only could be
+    taken for a result is taken out, and the recorded step stands in its place."""
+    if config.settings.record_only_bugs and claims.business_audience(case_id):
+        from resolver.repair_status import project
+        snapshot = claims.state(case_id)
+        if claims.open_problem(snapshot):
+            # The progress card where one exists; otherwise (a complaint nobody classified yet, no attempt) the recorded
+            # step that claims.progress() names. Neither invents a classification or a repair, and neither asks the model.
+            if status := project(snapshot):
+                stage, reply = status.stage, status.reply()
+            else:
+                stage, sentence = claims.progress(snapshot)
+                reply = f"Not solved yet: {sentence}."
+            db.audit("turn.record_only", {"stage": stage}, case_id=case_id, turn_id=turn_id)
+            return reply
+    draft = claims.strip_labels(draft)
+    problems = claims.check(case_id, draft, for_reader=True)
+    jargon = claims.technical_terms(draft) if claims.business_audience(case_id) else []
+    if not (problems or jargon or (after_fix and config.settings.fact_check_replies)):
+        return _complete(case_id, draft)
+    ask = "[SYSTEM CHECK] Before your reply is sent, " + _compare_with_records(case_id, problems)
+    if jargon:
+        ask += ("\nThe reader is a business user. Say it in plain words, without " + "; ".join(jargon[:4])
+                + ". Keep the figures, dates and references such as TKT-5.")
+    if missing := claims.left_out(case_id, draft):
+        ask += "\nThe reader has to learn this, so say it in your own words: " + " ".join(missing)
+    messages.append({"role": "user", "content": ask + "\nOtherwise return it unchanged. Output only the reply text."})
+    checked = ""
     try:
         resp = llm.chat(messages, None)
+        _log_llm(case_id, turn_id, resp.model, resp, purpose="fact_check")
+        checked = claims.strip_labels(resp.content or "")
     except LLMError as e:
         _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="fact_check")
-        return draft
-    _log_llm(case_id, turn_id, resp.model, resp, purpose="fact_check")
-    checked = (resp.content or "").strip()
     if not checked or _is_tool_call_text(checked):
-        return draft
+        checked = draft
     if checked != draft:
         db.audit("turn.reply_fact_checked", {"changed": True, "draft": draft[:600]}, case_id=case_id, turn_id=turn_id)
-    return checked
+    left = claims.check(case_id, checked, for_reader=True)
+    if left:
+        kept = "" if any(not p.unclear for p in left) else claims.without(checked, left)
+        replaced = not claims.says_something(kept)
+        db.audit("claims.contradiction", {"where": "reply", "replaced": replaced, "draft": checked[:1500], "removed": [
+            {"said": p.sentence[:300], "because": p.reason} for p in left]},
+            case_id=case_id, turn_id=turn_id, actor_type="system", actor_id="platform", ok=False)
+        return claims.safe_reply(case_id) if replaced else _complete(case_id, kept, taken_out=True)
+    return _complete(case_id, checked)
 
 
-def _run_turn_once(case_id: int, trigger: str) -> bool:
-    """Run one turn. Returns True if the turn used up its step or time budget."""
+def _complete(case_id: int, reply: str, taken_out: bool = False) -> str:
+    """Add what the reader has to know and the reply leaves out. The sentences come from the records, not from the model."""
+    return "\n\n".join([reply, *claims.left_out(case_id, reply, taken_out)])
+
+
+def _run_turn_once(case_id: int, trigger: str, may_continue: bool = False) -> bool:
+    """Run one turn. Returns True if the turn used up its step or time budget. `may_continue`: another round follows in that case."""
     s = config.settings
     turn_id = uuid.uuid4().hex[:10]
     started = time.monotonic()
@@ -240,10 +352,12 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
         return False
 
     messages = build_messages(case_id)
-    tools = registry.specs()
     ctx = registry.ToolContext(case_id=case_id, turn_id=turn_id)
     seen: Counter = Counter()
     used_tools: set[str] = set()
+    refused: dict[str, tuple[int, str]] = {}  # actions that were refused and not done since
+    said, asked = set(), set()                # reminders given and questions put to the model in this round
+    held = None                               # a draft that was held back and compared with the records, with no repair work since
     final = None
     budget_hit = None
     steps = 0
@@ -254,7 +368,7 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
         try:
             if db.fault_enabled("llm_down"):
                 raise LLMError("LLM provider unavailable (injected fault)")
-            resp = llm.chat(messages, tools)
+            resp = llm.chat(messages, registry.specs(registry.offered_for_case(case_id)))  # follows the case's stage
         except LLMError as e:
             _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e)
             _record_llm_failure(case_id, turn_id, e, steps)
@@ -263,11 +377,16 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
 
         if db.fault_enabled("malformed_tool_args") and resp.tool_calls and steps == 1:
             tc = resp.tool_calls[0]  # simulate the model emitting broken JSON arguments
-            tc.parse_error, tc.arguments = "invalid JSON arguments: Expecting ',' delimiter (injected fault)", None
+            tc.parse_error, tc.arguments = "invalid JSON arguments: Expecting ',' delimiter", None
 
-        messages.append(resp.assistant_message)
+        if resp.tool_calls or (resp.content or "").strip():  # an empty message must not be sent back: some providers refuse it
+            messages.append(resp.assistant_message)
         if not resp.tool_calls:
             final = (resp.content or "").strip()
+            if steps < s.max_agent_steps and (why := _not_finished(case_id, resp, final, asked)):
+                held = final if why.startswith("[SYSTEM CHECK]") else held
+                messages.append({"role": "user", "content": why})
+                continue
             break
         for call in resp.tool_calls:
             key = (call.name, _canonical(call))
@@ -280,7 +399,13 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             else:
                 ok, result = registry.execute(ctx, call.name, call.arguments, call.parse_error)
                 used_tools.add(call.name)
+                held = None if call.name in FIX_TOOLS else held
+                if ok:
+                    refused.pop(call.name, None)
+                elif call.name in registry.TOOLS and registry.TOOLS[call.name].risk != "read":
+                    refused[call.name] = (steps, result)
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name, "content": result})
+        messages[-1]["content"] += _reminders(case_id, steps, refused, said)
         if s.max_agent_steps - steps == 3:
             # Budget warning, attached to the last tool result so message roles stay valid for every provider.
             messages[-1]["content"] += ("\n\n[NOTE FROM SYSTEM: only 3 steps left in this turn. Stop broad investigation: "
@@ -302,20 +427,26 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             "them exactly):\n" + _work_facts(case_id) + "\n"
             "Never say tests passed or a PR exists unless listed above. If work remains, say you are continuing "
             "automatically; do not ask the user to approve or nudge you.")})
+        final, over = None, db.get_case(case_id)["status"] in delivery.TERMINAL
         try:
             resp = llm.chat(messages, None)
             _log_llm(case_id, turn_id, resp.model, resp, purpose="wrap_up")
+            exhausted = not over  # continue only if work is left and the model still responds, with or without a text
             final = (resp.content or "").strip()
+            if not final or _is_tool_call_text(final):  # it wanted to go on working: that is what the next round is for
+                db.audit("turn.empty_answer", {"text": final[:300], "finish_reason": resp.finish_reason, "wanted": [
+                    c.name for c in resp.tool_calls]}, case_id=case_id, turn_id=turn_id, ok=False)
+                final = None
         except LLMError as e:
             _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="wrap_up")
-        exhausted = bool(final)  # continue automatically only if the model is still responding
-        if not final:
-            db.update_case(case_id, needs_human=1)
-            db.notify("role:pm", f"Agent reached its step budget on case #{case_id}; a human may need to take a look.", case_id)
-            final = ("I've spent my step budget for this round without reaching a conclusion. Everything I found is "
-                     "in the activity log, and I've flagged the case for a human to review. Reply here to let me continue.")
-    elif final and used_tools & FIX_TOOLS and s.fact_check_replies:
-        final = _fact_check(llm, messages, case_id, turn_id, final)
+        if not final and over:
+            final = claims.safe_reply(case_id)
+        elif not final:
+            continuing = exhausted and may_continue
+            if not continuing:
+                db.update_case(case_id, needs_human=1)
+                db.notify("role:pm", f"Agent reached its step budget on case #{case_id}; a human may need to take a look.", case_id)
+            final = _facts_reply(case_id, continuing, answered=exhausted)
 
     if final and _is_tool_call_text(final):
         db.audit("turn.reply_was_tool_call", {"text": final[:300]}, case_id=case_id, turn_id=turn_id, ok=False)
@@ -331,11 +462,22 @@ def _run_turn_once(case_id: int, trigger: str) -> bool:
             final = (resp.content or "").strip()
         except LLMError as e:
             _log_llm(case_id, turn_id, getattr(llm, "model", "?"), error=e, purpose="plain_reply")
-        if _is_tool_call_text(final):
-            final = None
-        final = final or "I've updated the case (see the activity log for details)."
+        if not final or _is_tool_call_text(final):
+            final = claims.safe_reply(case_id)
 
-    db.add_message(case_id, "agent", final, author_id="agent", meta={"turn_id": turn_id, "steps": steps})
+    if not exhausted:  # the round is really over: make the records final before the reply is compared with them
+        tools_fix.settle(case_id, turn_id)
+        tools_product.ensure_followup(case_id, final, turn_id)
+    if held and final != held:
+        db.audit("turn.reply_fact_checked", {"changed": True, "draft": held[:600]}, case_id=case_id, turn_id=turn_id)
+    final = _review_reply(llm, messages, case_id, turn_id, final, bool(used_tools & FIX_TOOLS) and not budget_hit and not held)
+    if not exhausted:
+        tools_product.ensure_followup(case_id, final, turn_id)
+    # The recorded state is stored with the reply, so the reader sees facts next to the AI's words.
+    last = db.q1("SELECT content FROM messages WHERE case_id=? AND author_type='agent' ORDER BY id DESC", (case_id,))
+    if not (budget_hit and last and last["content"] == final):  # two silent rounds must not post the same facts twice
+        db.add_message(case_id, "agent", final, author_id="agent",
+                       meta={"turn_id": turn_id, "steps": steps, "status": claims.status_items(case_id)})
     case = db.get_case(case_id)
     changes = {"retry_count": 0, "next_retry_at": None}  # the model answered: the failure streak is over
     if case["status"] == "new":

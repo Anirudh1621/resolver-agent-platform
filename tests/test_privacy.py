@@ -44,14 +44,17 @@ def test_unrelated_requesters_never_see_each_others_cases(new_case, users):
     case_file = render_case_file(neha_case)
     assert SECRET not in case_file and "Lakeview" not in case_file
     # but the agent may learn that a confidential similar case exists, so it can link a duplicate
-    assert f"case #{riya_case}" in case_file and "another requester's case" in case_file
+    # (since 2026-12: by an opaque reference, so the model cannot repeat the other case's number to the requester)
+    assert "match-" in case_file and "another requester's case" in case_file
+    assert f"#{riya_case}" not in case_file.replace(f"#{neha_case}", "")
 
     ok, out = run(ctx, "search_knowledge", query="WhatsApp template not delivered")
     assert ok and SECRET not in out and f"CASE-{riya_case}" not in out and "LESSON-" not in out
     ok, out = run(ctx, "find_similar_cases", query="WhatsApp reminders not delivered")
     assert ok and SECRET not in out
     similar = json.loads(out)
-    assert similar[0]["case_id"] == riya_case and similar[0]["confidential"] and "title" not in similar[0]
+    assert similar[0]["ref"].startswith("match-") and similar[0]["confidential"]
+    assert "case_id" not in similar[0] and "title" not in similar[0]
 
     # organisation-wide knowledge stays available to everyone
     ok, out = run(ctx, "search_knowledge", query="calling hours window for recovery calls")
@@ -69,7 +72,7 @@ def test_the_model_never_receives_another_requesters_case(new_case, users):
     orchestrator.run_turn(neha_case)
     sent = json.dumps(fake.requests)
     assert len(fake.requests) == 2 and SECRET not in sent and "Lakeview" not in sent
-    assert f"#{riya_case}" in sent  # the confidential pointer (id only) is allowed
+    assert "match-" in sent and f"case #{riya_case}" not in sent  # an opaque pointer only, not the case number
 
 
 def test_staff_and_an_explicit_participant_can_see_the_shared_case(new_case, users):

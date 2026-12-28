@@ -10,12 +10,13 @@ const ROLE_HINT: Record<Role, string> = {
   pm: "Approve PRDs, settle requirement conflicts",
   engineer: "Review and merge the agent's pull requests",
   compliance: "Review changes to regulatory controls",
+  finance: "Raise requests, decide who may see payment data",
   admin: "Operate the platform and inject failures",
 };
 
 export default function SignIn() {
   const { users, signIn } = useSession();
-  const groups = (["requester", "pm", "engineer", "compliance", "admin"] as Role[])
+  const groups = (["requester", "pm", "engineer", "compliance", "finance", "admin"] as Role[])
     .map((role) => ({ role, people: users.filter((u) => u.role === role) }))
     .filter((g) => g.people.length);
 
@@ -37,7 +38,7 @@ export default function SignIn() {
           </p>
           <ul className="mt-8 space-y-3 text-[13.5px] text-fg-muted">
             {[
-              { icon: Bot, text: "Chooses its own path with 25 audited tools, never a fixed questionnaire" },
+              { icon: Bot, text: "Chooses its own path with audited tools, never a fixed questionnaire" },
               { icon: GitPullRequest, text: "Fixes bugs in an isolated workspace, with tests, behind human review" },
               { icon: ShieldCheck, text: "Guardrails in code: no tool can write to production" },
             ].map(({ icon: Icon, text }) => (
@@ -56,6 +57,10 @@ export default function SignIn() {
           <p className="mt-1 text-[12.5px] text-fg-subtle">
             Sign-in is simplified to persona selection. Permissions are real: the server checks every action against the role.
           </p>
+          <details className="mt-3 rounded-md border border-border px-3 py-2 text-[13px]">
+            <summary className="cursor-pointer font-medium">Explore the offline examples</summary>
+            <p className="mt-2 text-fg-subtle">Choose an engineer and open the example with a blocked repair. Compare the tests with the outcome check, then inspect the proposed change. The examples are scripted and require no model key.</p>
+          </details>
           <div className="mt-5 space-y-4">
             {!users.length && [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-12" />)}
             {groups.map((g) => (

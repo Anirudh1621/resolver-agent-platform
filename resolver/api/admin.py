@@ -5,7 +5,7 @@ import time
 
 from fastapi import APIRouter, HTTPException
 
-from resolver import auth, config, db, embeddings, events, sandbox, workflow
+from resolver import auth, config, db, delivery, embeddings, events, workflow
 from resolver.agent import registry
 from resolver.api.deps import FaultIn, ModelIn, User
 
@@ -45,7 +45,7 @@ def health():
 def users():
     """The seeded personas (public: the sign-in screen lists them)."""
     return db.q("SELECT * FROM users ORDER BY CASE role WHEN 'requester' THEN 0 WHEN 'pm' THEN 1 WHEN 'engineer' "
-                "THEN 2 WHEN 'compliance' THEN 3 ELSE 4 END, name")
+                "THEN 2 WHEN 'compliance' THEN 3 WHEN 'finance' THEN 4 ELSE 5 END, name")
 
 
 @router.get("/me")
@@ -168,7 +168,7 @@ def audit(limit: int = 200, before_id: int | None = None, action: str = "", case
         # a row when it did something. Hide the idle ones unless someone asks for follow-up entries explicitly.
         clauses.append("NOT (action = 'followups.run' AND COALESCE(json_extract(details, '$.manual'), 0) = 0 AND "
                        "COALESCE(json_extract(details, '$.followups'), 0) + COALESCE(json_extract(details, '$.reminders'), 0) "
-                       "+ COALESCE(json_extract(details, '$.retries'), 0) = 0)")
+                       "+ COALESCE(json_extract(details, '$.retries'), 0) + COALESCE(json_extract(details, '$.live_checks'), 0) = 0)")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return db.q(f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ?", (*params, max(1, min(limit, 500))))
 
@@ -208,6 +208,6 @@ def run_followups(advance_hours: float = 0, user=User):
 @router.post("/admin/reset-sandbox")
 def reset_sandbox(user=User):
     auth.require(user, "sandbox.reset")
-    sandbox.ensure_prod(reset=True)
+    delivery.reset_production(user)
     db.audit("sandbox.reset", {}, actor_type="user", actor_id=user["id"])
     return {"ok": True}

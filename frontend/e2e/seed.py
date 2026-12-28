@@ -40,8 +40,15 @@ def case(user: str, text: str) -> ToolContext:
     return ToolContext(case_id=workflow.create_case(U[user], text, wake=False), turn_id="e2e-seed")
 
 
-def first_message(ctx: ToolContext) -> int:
-    return db.q1("SELECT id FROM messages WHERE case_id=? AND author_type='user' ORDER BY id", (ctx.case_id,))["id"]
+def says(ctx: ToolContext, user: str, text: str) -> int:
+    """A message from a person; returns its id, so that a decision can cite it."""
+    return db.add_message(ctx.case_id, "user", text, author_id=user)
+
+
+def answer_duplicates(ctx: ToolContext, reason: str) -> None:
+    from resolver.agent.tools_case import strong_matches
+    for match in strong_matches(ctx.case_id):
+        tool(ctx, "dismiss_duplicate", original_case_id=match["case_id"], reason=reason)
 
 
 def reply(ctx: ToolContext, text: str) -> None:
@@ -102,7 +109,8 @@ tool(c2, "update_prd", change_note="first complete draft", sections={
     "acceptance_criteria": "- Draft appears within 5 s of call end\n- Agent can edit before saving",
 })
 tool(c2, "record_decision", topic="summary_review", statement="Agents always confirm a summary before it is saved",
-     status="agreed", source_user="arjun", evidence_message_id=first_message(c2))
+     status="agreed", source_user="arjun",
+     evidence_message_id=says(c2, "arjun", "Yes, I confirm: agents always confirm a summary before it is saved."))
 tool(c2, "request_approval", kind="prd", summary="PRD v1 for AI-drafted call summaries, ready for sign-off.")
 reply(c2, "The PRD is complete and waiting for Priya's approval.")
 
@@ -110,7 +118,8 @@ reply(c2, "The PRD is complete and waiting for Priya's approval.")
 c3 = case("arjun", "Show AI-suggested next best actions for every overdue account.")
 tool(c3, "set_classification", category="new_feature", confidence=0.8, rationale="New recommendation capability.")
 d = json.loads(tool(c3, "record_decision", topic="dpd_scope", statement="Include every DPD bucket",
-                    status="agreed", source_user="arjun", evidence_message_id=first_message(c3)))
+                    status="agreed", source_user="arjun",
+                    evidence_message_id=says(c3, "arjun", "Confirmed: include every DPD bucket.")))
 tool(c3, "flag_conflict", decision_id=d["decision_id"], proposed_statement="Exclude 90+ DPD accounts (legal recovery owns them)",
      raised_by="neha", rationale="Finance says 90+ DPD accounts belong to legal recovery.")
 reply(c3, "Neha's input conflicts with the agreed scope, so I asked Priya to decide (CF-1).")
@@ -140,6 +149,7 @@ reply(c5, "I created two tickets: one configuration change for engineering and o
 c6 = case("neha", "Dashboard collections for 2026-12-05 are higher than the ledger.")
 tool(c6, "set_classification", category="bug", confidence=0.85, rationale="Dashboard total above the finance ledger.")
 tool(c6, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-05"})
+answer_duplicates(c6, "Another day, and the difference goes in the other direction.")
 partial = json.loads(tool(c6, "propose_fix", hypothesis="BOUNCED payments are counted.", root_cause="Status filter keeps BOUNCED.",
                           edits=[{"path": "collections_app/dashboard.py", "find": "p.status != 'REVERSED'",
                                   "replace": "p.status = 'SUCCESS'", "count": 2}],
@@ -158,8 +168,84 @@ reply(c6, "My fix passes its tests, but the outcome check still finds difference
 # 7. An answer delivered and waiting for the requester's confirmation ---------------------------------------------
 c7 = case("riya", "Customers are not receiving WhatsApp reminders.")
 tool(c7, "set_classification", category="config_or_operational", confidence=0.9, rationale="Template 132001 rejected.")
+# somebody did the work: without that record the agent may not say that the reminders are sent again
+done = json.loads(tool(c7, "create_tickets", kind="config_change", tickets=[
+    {"title": "Submit the reminder template to the provider again", "description": "The provider rejected it.",
+     "acceptance_criteria": ["Approved by the provider"], "assignee_role": "engineer"}]))["ticket_ids"][0]
+workflow.update_ticket(U["dev"], done, "done", wake=False)
 tool(c7, "set_status", status="awaiting_validation", reason="answer delivered",
      resolution="The reminder template was re-approved by the provider; reminders send again.")
 reply(c7, "The template was re-approved and reminders are sending again. Could you confirm it works for you?")
+
+# 8. Access to payment data: only Finance may allow it, and sees the exact change ---------------------------------
+c8 = case("arjun", "Collections ops executives need the report download button.")
+tool(c8, "set_classification", category="config_or_operational", confidence=0.9, rationale="The export is limited by a setting.")
+tool(c8, "request_approval", kind="data_access", summary="Let collections ops executives download reports.",
+     changes=[{"setting": "reports.export_allowed_roles", "proposed_value": '["manager", "admin", "ops_executive"]'}],
+     scope="Collections ops executives only", reason="They prepare the weekly recovery review.",
+     impact="They can download customer payment data; every download is logged.")
+reply(c8, "Downloads are limited on purpose because the reports contain payment data. I asked Finance, who own that data.")
+
+# 9. A stakeholder who was not sure: recorded as a proposal, waiting for their own confirmation ----------------------
+c9 = case("arjun", "Send customers a reminder two days before a promised payment is due.")
+tool(c9, "set_classification", category="new_feature", confidence=0.8, rationale="No reminder before a promise exists.")
+pending = json.loads(tool(c9, "record_decision", topic="channels", statement="Send reminders by WhatsApp and SMS", status="agreed",
+                          source_user="arjun", evidence_message_id=says(c9, "arjun", "Maybe WhatsApp and SMS? I am not sure yet.")))
+if pending["status"] != "proposed":
+    raise SystemExit("seed.py: an uncertain answer must stay a proposal")
+reply(c9, "I noted WhatsApp and SMS as a proposal. Could you confirm or reject it?")
+
+# 10. Three attempts whose own test never ran: escalated, with a diagnostic for the engineer --------------------------
+c10 = case("neha", "The month-end collections number on the dashboard is off compared with our books.")
+tool(c10, "set_classification", category="bug", confidence=0.85, rationale="Dashboard differs from the finance ledger.")
+tool(c10, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"})
+answer_duplicates(c10, "The other report is about one day; this one is about the whole month.")
+execute(c10, "propose_fix", {"hypothesis": "h", "root_cause": "r", "edits": fix,
+                             "new_files": [{"path": "tests/test_dashboard.py", "content": "def test_x():\n    assert True\n"}]})  # refused
+broken = {"path": "tests/test_month_end.py", "content": regression_test["content"].split("\n", 2)[2]}   # without its import
+for n in range(3):
+    aid = json.loads(tool(c10, "propose_fix", hypothesis="Count SUCCESS payments by IST business day.",
+                          root_cause="UTC day grouping and a status filter that keeps BOUNCED payments.",
+                          edits=fix, new_files=[broken]))["attempt_id"]
+    if json.loads(tool(c10, "run_tests", attempt_id=aid))["status"] == "passed":
+        raise SystemExit("seed.py: the broken test should not pass")
+    if n == 0:
+        tool(c10, "correct_test", attempt_id=aid, path=broken["path"], content="# still without the import\n" + broken["content"])
+        tool(c10, "run_tests", attempt_id=aid)
+from resolver.agent import tools_fix  # noqa: E402
+
+tools_fix.settle(c10.case_id, "e2e-seed")
+if db.get_case(c10.case_id)["status"] != "escalated":
+    raise SystemExit("seed.py: a case without attempts left must be escalated")
+reply(c10, "I could not finish a repair that passes every check, so nothing was changed. Engineering has the case and my findings.")
+
+# 11. Merged, but the live service still shows the old numbers: the live check found it ------------------------------------
+from resolver import sandbox  # noqa: E402
+
+c11 = case("riya", "The daily collections report shows less money than the bank statement for 2026-12-08.")
+tool(c11, "set_classification", category="bug", confidence=0.9, rationale="Dashboard total below the finance ledger.")
+tool(c11, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-08"})
+answer_duplicates(c11, "Another day, reported from another source.")
+aid = json.loads(tool(c11, "propose_fix", hypothesis="Count SUCCESS payments by IST business day.",
+                      root_cause="UTC day grouping and a status filter that keeps BOUNCED payments.",
+                      edits=fix, new_files=[regression_test]))["attempt_id"]
+tool(c11, "run_tests", attempt_id=aid)
+tool(c11, "verify_fix", attempt_id=aid, path="/dashboard/summary", params={"date": "2026-12-08"})
+tool(c11, "open_pull_request", attempt_id=aid, title="Daily report: count SUCCESS payments by IST business day", description="Same rule as the ledger.")
+ap = db.q1("SELECT id FROM approvals WHERE case_id=? AND kind='pr_merge'", (c11.case_id,))["id"]
+copy, sandbox.merge_to_prod = sandbox.merge_to_prod, lambda *a: None   # a deployment that reports success but changes nothing
+state = workflow.decide_approval(U["dev"], ap, "approved", "Looks right.", wake=False)["case_status"]
+sandbox.merge_to_prod = copy
+if state != "deployed":
+    raise SystemExit(f"seed.py: a repair that is not live must fail its live check, not reach {state}")
+
+# 12. Looks like case 5, and the agent names a difference that nobody described: staff have to compare the two ----------------
+c12 = case("riya", "The template still shows last quarter's helpline number.")
+answer_duplicates(c12, "This one is about the wrong language in the SMS template.")
+reply(c12, "An open report looks like the same problem. What exactly is wrong in the reminder you saw?")
+from resolver import duplicates  # noqa: E402
+
+if [r["standing"] for r in duplicates.answers(c12.case_id).values()] != ["pending"]:
+    raise SystemExit("seed.py: a difference that nobody described must wait for a confirmation")
 
 print(f"seeded {db.q1('SELECT COUNT(*) AS n FROM cases')['n']} cases into {data_dir}")

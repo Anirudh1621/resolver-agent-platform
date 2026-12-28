@@ -2,7 +2,7 @@
 
 * Public mode: no model call at all (a public demo must not spend anyone's quota).
 * Rolling 24-hour budgets for calls and tokens. Every HTTP request counts, retries included (each llm_calls row
-  stores how many attempts it took). Over budget, the call fails as a retryable LLMError with the time at which
+  stores how many attempts it took), and the call budget is checked again before every retry. Over budget, the call fails as a retryable LLMError with the time at which
   the budget frees up, so the normal failure path keeps the user's message and shows when it will retry.
 * An optional fallback model on the SAME provider, tried once if the primary is unavailable after its own retries.
   It is off unless LLM_FALLBACK_MODEL is set, never switches providers, and is logged with the model that actually
@@ -38,11 +38,13 @@ def _exhausted(used: dict) -> str | None:
     return None
 
 
-def check_budget() -> None:
+def check_budget(unrecorded: int = 0) -> None:
+    """`unrecorded`: requests of the current call that are not in the log yet (it is written when the call ends)."""
     if config.settings.public_mode:
         raise LLMError("This is a read-only public demo: the AI model is not called here. Run Resolver locally to "
                        "try the agent.", retryable=False)
     used = usage_last_24h()
+    used["calls"] += unrecorded
     what = _exhausted(used)
     if what:
         wait_s = 3600.0
@@ -55,6 +57,13 @@ def check_budget() -> None:
         raise err
 
 
+def _ask(client: LLMClient, messages, tools) -> LLMResponse:
+    """One call, with the budget checked before every HTTP request when the client can do that."""
+    if getattr(client, "attempt_hook", False):
+        return client.chat(messages, tools, before_attempt=lambda n: check_budget(n) if n else None)
+    return client.chat(messages, tools)
+
+
 class GuardedLLM(LLMClient):
     def __init__(self, primary: LLMClient, fallback: LLMClient | None = None, on_failure=None):
         self.primary, self.fallback, self.on_failure = primary, fallback, on_failure
@@ -63,14 +72,14 @@ class GuardedLLM(LLMClient):
     def chat(self, messages, tools=None) -> LLMResponse:
         check_budget()
         try:
-            return self.primary.chat(messages, tools)
+            return _ask(self.primary, messages, tools)
         except LLMError as e:
-            if not (self.fallback and e.retryable and e.attempts):
+            if not (self.fallback and e.retryable and e.attempts) or getattr(e, "kind", None) == "budget":
                 raise
             if self.on_failure:  # record the primary's failed attempts: they count against the budget too
                 self.on_failure(self.model, e)
             check_budget()
-            resp = self.fallback.chat(messages, tools)
+            resp = _ask(self.fallback, messages, tools)
             resp.extra = {**(resp.extra or {}), "fallback_from": self.model, "primary_error": str(e)[:300]}
             return resp
 

@@ -91,7 +91,7 @@ def test_admin_endpoints_are_permission_checked(client):
     assert system["agent"]["tools"] >= 25 and "cases" in system["tables"]
     assert "api_key" not in str(system).lower()
     roles = client.get("/api/roles", headers=h("riya")).json()
-    assert {r["role"] for r in roles["roles"]} == {"requester", "pm", "engineer", "compliance", "admin"}
+    assert {r["role"] for r in roles["roles"]} == {"requester", "pm", "engineer", "compliance", "finance", "admin"}
     assert all(t["risk"] != "production_write" for t in roles["agent_tools"])
     assert client.post("/api/admin/model", json={"model": "x"}, headers=h("dev")).status_code == 403
     assert client.post("/api/admin/model", json={"model": "gemini-x"}, headers=h("admin")).json()["model"] == "gemini-x"

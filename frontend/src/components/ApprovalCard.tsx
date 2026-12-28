@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, FileText, GitPullRequest, Scale, Settings2, ShieldCheck, X, type LucideIcon } from "lucide-react";
+import { Ban, Check, FileText, KeyRound, GitPullRequest, Scale, Settings2, ShieldCheck, X, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { ApprovalDetails } from "@/components/ApprovalDetails";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge, Card } from "@/components/ui/primitives";
@@ -13,7 +14,7 @@ import type { Approval } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const KIND_ICON: Record<string, LucideIcon> = {
-  prd: FileText, pr_merge: GitPullRequest, config_change: Settings2, compliance_review: Scale, resolution: ShieldCheck,
+  prd: FileText, pr_merge: GitPullRequest, config_change: Settings2, compliance_review: Scale, resolution: ShieldCheck, data_access: KeyRound,
 };
 const STATUS_TONE = { pending: "warning", approved: "success", rejected: "danger", superseded: "neutral" } as const;
 
@@ -27,8 +28,13 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
   const blockers = a.status === "pending" ? a.blockers ?? [] : [];
   const decide = useMutation({
     mutationFn: (d: "approved" | "rejected") => api.decide(a.id, d, comment),
-    onSuccess: (_, d) => {
-      toast.success(`AP-${a.id} ${d}`, { description: d === "approved" ? "Resolver has been notified and continues the work." : "Resolver will revisit using your comment." });
+    onSuccess: (r, d) => {
+      if (a.kind === "pr_merge" && d === "approved" && r.case_status === "deployed")
+        toast.warning(`AP-${a.id} approved and deployed`, { description: "The requester cannot confirm yet. The Fix tab shows what is missing." });
+      else
+        toast.success(`AP-${a.id} ${d}`, { description: d === "rejected" ? "Resolver will revisit using your comment."
+          : a.kind === "pr_merge" && r.case_status === "awaiting_validation" ? "Deployed, and the live check passed. The requester can confirm now."
+          : "Resolver has been notified and continues the work." });
       setComment("");
       qc.invalidateQueries({ queryKey: ["approvals"] });
       qc.invalidateQueries({ queryKey: ["approval-history"] });
@@ -52,9 +58,11 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
           </div>
           <p className="mt-1 text-[12px] text-fg-subtle">
             For {ROLE_LABEL[a.requested_role] ?? a.requested_role} · requested {relativeTime(a.created_at)}
-            {showCase && <> · <Link to={`/cases/${a.case_id}`} className="text-fg-muted hover:text-fg">#{a.case_id} {a.case_title}</Link></>}
+            {showCase && a.can_open_case === false && <> · from a case you cannot open</>}
+            {showCase && a.can_open_case !== false && <> · <Link to={`/cases/${a.case_id}`} className="text-fg-muted hover:text-fg">#{a.case_id} {a.case_title}</Link></>}
           </p>
           <p className={cn("mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-fg", compact && "line-clamp-4")}>{a.summary}</p>
+          <ApprovalDetails details={a.details} />
           {a.decided_by && (
             <p className="mt-2 text-[12px] text-fg-subtle">
               {humanize(a.status)} by {userName(a.decided_by)} {relativeTime(a.decided_at)}{a.comment ? `: “${a.comment}”` : ""}

@@ -11,6 +11,7 @@ export const STATUS_TONE: Record<string, Tone> = {
   investigating: "info",
   fixing: "violet",
   awaiting_review: "warning",
+  deployed: "accent",
   awaiting_approval: "warning",
   in_progress: "accent",
   awaiting_validation: "warning",
@@ -51,8 +52,8 @@ export function CategoryBadge({ category, className }: { category?: string | nul
   const Icon = CATEGORY_ICON[category] ?? CircleDashed;
   return (
     <Badge tone={CATEGORY_TONE[category] ?? "neutral"} className={cn("[&_svg]:size-3", className)}>
-      <Icon />
-      {CATEGORY_LABEL[category] ?? humanize(category)}
+      <Icon className="shrink-0" />
+      <span className="truncate leading-[1.35]">{CATEGORY_LABEL[category] ?? humanize(category)}</span>
     </Badge>
   );
 }

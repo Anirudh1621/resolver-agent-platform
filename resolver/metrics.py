@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from resolver import db
 
 # "Open" = not finished. Escalated cases are open: engineering still owns them. The UI uses the same grouping.
-OPEN_STATUSES = ("new", "gathering_info", "investigating", "fixing", "awaiting_review", "awaiting_approval",
+OPEN_STATUSES = ("new", "gathering_info", "investigating", "fixing", "awaiting_review", "deployed", "awaiting_approval",
                  "in_progress", "awaiting_validation", "reopened", "escalated")
 # Waiting on a person rather than on the agent (a review, an approval, a requester's confirmation, engineering).
 WAITING_STATUSES = ("awaiting_review", "awaiting_approval", "awaiting_validation", "escalated")
@@ -289,7 +289,7 @@ def analytics(case_ids: list[int] | None = None) -> dict:
             "passed": sum(1 for a in attempts if a["test_status"] == "passed"),
             "failed": sum(1 for a in attempts if a["test_status"] == "failed"),
             "errored": sum(1 for a in attempts if a["test_status"] == "error"),
-            "prs": len(prs), "prs_merged": sum(1 for p in prs if p["status"] == "merged"),
+            "prs": len(prs), "prs_merged": sum(1 for p in prs if p["status"] in ("merged", "reverted")),  # reverted: merged, later removed by a reset
             "prs_rejected": sum(1 for p in prs if p["status"] == "rejected"),
             "prs_open": sum(1 for p in prs if p["status"] == "open"),
         },

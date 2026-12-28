@@ -29,6 +29,7 @@ def _quota_summary(text: str) -> str:
 
 
 class OpenAICompatClient(LLMClient):
+    attempt_hook = True  # chat() asks `before_attempt` before every HTTP request, retries included
     _instances: dict = {}
     _instances_lock = threading.Lock()
 
@@ -40,7 +41,8 @@ class OpenAICompatClient(LLMClient):
         self.max_retries = max_retries
         self.min_interval_s = min_interval_s
         self.temperature = temperature
-        self._http = httpx.Client(timeout=timeout_s)
+        # No redirects: the key was given for this address, so it must not follow a "moved" answer to another one.
+        self._http = httpx.Client(timeout=timeout_s, follow_redirects=False)
         self._rate_lock = threading.Lock()
         self._last_call = 0.0
 
@@ -74,7 +76,9 @@ class OpenAICompatClient(LLMClient):
             h["Authorization"] = f"Bearer {self.api_key}"
         return h
 
-    def chat(self, messages, tools=None) -> LLMResponse:
+    def chat(self, messages, tools=None, before_attempt=None) -> LLMResponse:
+        """`before_attempt(n)` runs before HTTP request number n (0 = the first). It may raise an LLMError to forbid the
+        request; the error then says how many requests had already been made."""
         body = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             body["temperature"] = self.temperature
@@ -83,6 +87,12 @@ class OpenAICompatClient(LLMClient):
             body["tool_choice"] = "auto"
         last_err = None
         for attempt in range(self.max_retries + 1):
+            if before_attempt:
+                try:
+                    before_attempt(attempt)
+                except LLMError as e:
+                    e.attempts = attempt
+                    raise
             self._wait_turn()
             started = time.monotonic()
             try:

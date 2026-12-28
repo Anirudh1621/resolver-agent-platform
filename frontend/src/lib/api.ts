@@ -51,13 +51,17 @@ export const api = {
   cases: () => request<CaseSummary[]>("/api/cases"),
   case: (id: number) => request<CaseDetail>(`/api/cases/${id}`),
   createCase: (text: string) => post<{ id: number }>("/api/cases", { text }),
-  sendMessage: (id: number, text: string) => post(`/api/cases/${id}/messages`, { text }),
+  /** `version`: the answer to confirm that the person could see when they wrote this ("" if there was none). */
+  sendMessage: (id: number, text: string, version: string) => post(`/api/cases/${id}/messages`, { text, version }),
   addParticipant: (id: number, userId: string) => post(`/api/cases/${id}/participants`, { text: userId }),
   retry: (id: number) => post<{ ok: boolean; queued: boolean; detail?: string }>(`/api/cases/${id}/retry`),
   feedback: (id: number, body: { target: string; verdict: string; correction?: string; comment?: string }) =>
     post(`/api/cases/${id}/feedback`, body),
   close: (id: number, text: string) => post(`/api/cases/${id}/close`, { text }),
-  confirm: (id: number, text = "") => post<{ ok: boolean; status: string }>(`/api/cases/${id}/confirm`, { text }),
+  confirm: (id: number, version: string) => post<{ ok: boolean; status: string }>(`/api/cases/${id}/confirm`, { version }),
+  decideDuplicate: (id: number, body: { other: number; different: boolean; comment: string }) =>
+    post<{ ok: boolean; standing: string }>(`/api/cases/${id}/duplicate-check`, body),
+  checkLive: (id: number) => post<{ ok: boolean; status: string; summary: string; case_status: string }>(`/api/cases/${id}/check-live`),
   reopen: (id: number, text: string) => post<{ ok: boolean; status: string }>(`/api/cases/${id}/reopen`, { text }),
   caseContext: (id: number) => request<string>(`/api/cases/${id}/context`),
   caseReport: (id: number) => request<string>(`/api/cases/${id}/report.md`),
@@ -67,10 +71,11 @@ export const api = {
   approvals: () => request<Approval[]>("/api/approvals"),
   approvalHistory: () => request<Approval[]>("/api/approvals/history"),
   decide: (id: number, decision: "approved" | "rejected", comment: string) =>
-    post(`/api/approvals/${id}/decide`, { decision, comment }),
+    post<{ ok: boolean; case_status: string }>(`/api/approvals/${id}/decide`, { decision, comment }),
   conflicts: () => request<Conflict[]>("/api/conflicts"),
   resolveConflict: (id: number, outcome: string, statement: string, comment: string) =>
     post(`/api/conflicts/${id}/resolve`, { outcome, statement, comment }),
+  confirmDecision: (id: number, accept: boolean, statement: string) => post<{ ok: boolean; status: string }>(`/api/decisions/${id}/confirm`, { accept, statement }),
   tickets: () => request<Ticket[]>("/api/tickets"),
   updateTicket: (id: number, status: TicketStatus, blocked_reason = "", comment = "") =>
     request(`/api/tickets/${id}`, { method: "PATCH", body: JSON.stringify({ status, blocked_reason, comment }) }),

@@ -12,7 +12,7 @@ from resolver import config, db
 DEMO_USERS = [
     ("riya", "Riya Sharma", "requester", "Collections Ops Executive"),
     ("arjun", "Arjun Mehta", "requester", "Head of Collections Operations"),
-    ("neha", "Neha Verma", "requester", "Finance Controller"),
+    ("neha", "Neha Verma", "finance", "Finance Controller"),
     ("priya", "Priya Nair", "pm", "Product Manager"),
     ("dev", "Dev Patel", "engineer", "Backend Engineer"),
     ("kavita", "Kavita Rao", "compliance", "Compliance Officer"),
@@ -21,10 +21,13 @@ DEMO_USERS = [
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "requester": {"case.create", "case.message", "case.feedback"},
+    # Finance raises requests like everyone else AND decides who may see payment data. It is not staff: approving a
+    # request does not open the case behind it.
+    "finance": {"case.create", "case.message", "case.feedback", "approve:data_access"},
     "pm": {"case.create", "case.message", "case.feedback", "case.view_all", "case.close",
-           "approve:prd", "approve:resolution", "conflict.resolve", "ticket.update"},
+           "approve:prd", "approve:resolution", "conflict.resolve", "ticket.update", "duplicate.decide"},
     "engineer": {"case.create", "case.message", "case.feedback", "case.view_all", "case.close",
-                 "approve:pr_merge", "approve:config_change", "ticket.update"},
+                 "approve:pr_merge", "approve:config_change", "ticket.update", "duplicate.decide"},
     "compliance": {"case.create", "case.message", "case.feedback", "case.view_all",
                    "approve:compliance_review", "approve:config_change", "conflict.resolve"},
     "admin": {"*"},
@@ -34,6 +37,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
 def seed_users() -> None:
     for uid, name, role, title in DEMO_USERS:
         db.execute("INSERT OR IGNORE INTO users (id, name, role, title) VALUES (?,?,?,?)", (uid, name, role, title))
+    # Databases created before the finance role existed: the demo Finance Controller could not approve anything.
+    db.execute("UPDATE users SET role='finance' WHERE id='neha' AND role='requester' AND title='Finance Controller'")
 
 
 def has_perm(user: dict, perm: str) -> bool:
@@ -53,6 +58,7 @@ def get_user(user_id: str) -> dict | None:
 
 ROLE_DESCRIPTIONS = {
     "requester": "Business user who raises requests, answers the agent's questions and confirms fixes.",
+    "finance": "Finance: raises requests, and approves who may access payment data.",
     "pm": "Product manager: approves PRDs, arbitrates requirement conflicts, owns delivery tickets.",
     "engineer": "Reviews and merges the agent's pull requests, approves configuration changes.",
     "compliance": "Reviews anything that touches regulatory controls; can arbitrate compliance conflicts.",

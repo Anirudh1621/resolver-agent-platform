@@ -16,7 +16,7 @@ const STAGES = [
   { key: "investigate", label: "Diagnose", statuses: ["investigating"] },
   { key: "act", label: "Act", statuses: ["fixing", "in_progress"] },
   { key: "review", label: "Review", statuses: ["awaiting_review", "awaiting_approval"] },
-  { key: "validate", label: "Validate", statuses: ["awaiting_validation"] },
+  { key: "validate", label: "Validate", statuses: ["deployed", "awaiting_validation"] },
   { key: "resolved", label: "Resolved", statuses: ["resolved", "closed", "duplicate"] },
 ];
 
@@ -42,7 +42,7 @@ function Lifecycle({ detail }: { detail: CaseDetail }) {
           const isCurrent = i === current;
           return (
             <li key={s.key} className="flex flex-1 items-center last:flex-none">
-              <Tooltip content={{ intake: "Intake: understand the request", investigate: "Diagnose: gather evidence", act: "Act: fix the code or write the PRD", review: "Review: human approval", validate: "Validate: requester confirms", resolved: "Resolved" }[s.key]}>
+              <Tooltip content={{ intake: "Intake: understand the request", investigate: "Diagnose: gather evidence", act: "Act: fix the code or write the PRD", review: "Review: human approval", validate: "Validate: check the live service, then the requester confirms", resolved: "Resolved" }[s.key]}>
                 <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold transition-colors",
                   isCurrent ? "border-accent bg-accent text-accent-fg" : reached ? "border-success/40 bg-success/15 text-success" : "border-border bg-surface text-fg-subtle")}>
                   {reached && !isCurrent ? <Check className="size-3" /> : i + 1}

@@ -5,6 +5,7 @@
     python -m resolver.cli seed      # rebuild the sample service database and logs
 """
 import json
+import os
 import subprocess
 import sys
 
@@ -62,7 +63,8 @@ def models() -> None:
 
 
 def seed() -> None:
-    subprocess.run([sys.executable, str(config.settings.sandbox_source / "seed.py")], check=True)
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}  # the script needs no keys
+    subprocess.run([sys.executable, str(config.settings.sandbox_source / "seed.py")], check=True, env=env)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 """Human-in-the-loop endpoints: approvals, conflicts, tickets and notifications."""
 from fastapi import APIRouter
 
-from resolver import auth, db, workflow
-from resolver.api.deps import ConflictIn, DecisionIn, TicketIn, User
+from resolver import auth, db, presentation, workflow
+from resolver.api.deps import ConflictIn, DecisionConfirmIn, DecisionIn, TicketIn, User
 
 router = APIRouter(prefix="/api", tags=["human-in-the-loop"])
 
@@ -12,8 +12,14 @@ def my_approvals(user=User):
     """Pending approvals assigned to the signed-in user's role (admins see all)."""
     rows = db.q("SELECT a.*, c.title AS case_title FROM approvals a JOIN cases c ON c.id=a.case_id "
                 "WHERE a.status='pending' ORDER BY a.id")
-    return [{**r, "blockers": workflow.approval_blockers(r)} for r in rows
+    return [{**_for_reader(r, user), "blockers": workflow.approval_blockers(r)} for r in rows
             if user["role"] in (r["requested_role"], "admin")]
+
+
+def _for_reader(row: dict, user: dict) -> dict:
+    """An approver who may not open the case (Finance is not staff) sees the request, not the case behind it."""
+    can_open = auth.can_view_case(user, db.get_case(row["case_id"]))
+    return {**row, "can_open_case": can_open, **({} if can_open else {"case_title": None})}
 
 
 @router.get("/approvals/history")
@@ -21,7 +27,7 @@ def approval_history(user=User):
     """The ten most recent decisions on approvals assigned to the user's role (admins see all)."""
     rows = db.q("SELECT a.*, c.title AS case_title FROM approvals a JOIN cases c ON c.id=a.case_id "
                 "WHERE a.status IN ('approved', 'rejected') ORDER BY a.decided_at DESC, a.id DESC")
-    return [r for r in rows if user["role"] in (r["requested_role"], "admin")][:10]
+    return [_for_reader(r, user) for r in rows if user["role"] in (r["requested_role"], "admin")][:10]
 
 
 @router.post("/approvals/{approval_id}/decide")
@@ -45,6 +51,12 @@ def resolve_conflict(conflict_id: int, body: ConflictIn, user=User):
     return workflow.resolve_conflict(user, conflict_id, body.outcome, body.statement, body.comment)
 
 
+@router.post("/decisions/{decision_id}/confirm")
+def confirm_decision(decision_id: int, body: DecisionConfirmIn, user=User):
+    """The person a proposed decision is attributed to confirms or rejects it."""
+    return workflow.confirm_decision(user, decision_id, body.accept, body.comment, statement=body.statement)
+
+
 @router.get("/tickets")
 def all_tickets(user=User):
     """Tickets across every case the user can see (the board view)."""
@@ -53,7 +65,7 @@ def all_tickets(user=User):
     out = []
     for r in rows:
         if auth.can_view_case(user, {"requester_id": r.pop("requester_id"), "participants": r.pop("participants")}):
-            out.append(r)
+            out.append(r if auth.staff(user) else presentation.for_user(r["case_id"], user).ticket(r))
     return out
 
 

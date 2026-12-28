@@ -152,7 +152,9 @@ def test_approval_cannot_be_routed_to_a_role_that_cannot_decide_it(new_case):
     _, ctx = new_case()
     ok, out = run(ctx, "request_approval", kind="compliance_review", summary="calling window", approver_role="pm")
     assert not ok and "cannot approve" in out and "compliance" in out
-    ok, out = run(ctx, "request_approval", kind="config_change", summary="template", approver_role="compliance")
+    ok, out = run(ctx, "request_approval", kind="config_change", summary="template", approver_role="compliance",
+                  changes=[{"setting": "whatsapp.template_name", "proposed_value": "payment_reminder_v2"}],
+                  reason="v3 was rejected", impact="reminders are delivered again")
     assert ok and json.loads(out)["approver_role"] == "compliance"
 
 
@@ -417,7 +419,9 @@ def test_fix_preview_shows_the_outcome_of_a_fix_before_merge(new_case):
     assert preview["status_code"] == 200 and "not deployed" in preview["ran_against"]
     assert abs(preview["body"]["total_collected"] - _ledger(ctx)) < 0.01
     ok, prod_after = run(ctx, "call_service_api", path="/dashboard/summary", params={"date": "2026-12-09"})
-    assert prod_before == prod_after  # nothing was deployed
+    before, after = json.loads(prod_before), json.loads(prod_after)
+    before.pop("whole_period_comparison")  # a note for the agent, attached once per case; the answer itself is compared
+    assert before == after  # nothing was deployed
     assert json.loads(prod_after)["body"]["total_collected"] != preview["body"]["total_collected"]
 
 

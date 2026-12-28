@@ -1,44 +1,69 @@
 # Known limitations and unresolved problems
 
-## Status of verification (2026-12-25)
-- **Verified on the development machine:**
-  - The 223 platform tests and the sample service's 13 tests pass. The previous version (192 tests) was also
-    checked in a clean copy set up from scratch the way the README describes (new virtualenv, `pip install`,
-    `npm ci`, build); that setup has not changed since.
-  - The web app type-checks and builds.
-  - 43 Playwright tests pass in Edge against a seeded server: 17 user flows and 26 axe-core WCAG 2.1 AA scans
-    (13 screens in both themes).
-  - Every main screen was also reviewed by screenshot at desktop (1440 px), tablet (820 px) and phone (390 px) widths
-    in both themes, with no horizontal overflow.
-  - A copy of a database from before these changes upgrades in place: its cases keep working, no examples are added
-    to it, and every endpoint answers.
-  - A server restart keeps all data, does not seed the examples twice, and marks interrupted turns for retry.
-  - Public mode, on a real server: reads work; creating cases, replying, approving, the admin and audit endpoints and
-    sandbox reset are all refused with 403; the examples seed completely.
-  - Earlier in development the live Gemini key, tool calling and the embeddings endpoint worked. They were not
-    rechecked in this round, because that key must not be used again and no replacement was authorised.
-- **Verified only in CI:** the Docker image. There is no Docker on the development machine. The CI job builds the
-  image and smoke-tests it: health check, web routes, authentication, uid 1000, data surviving a container restart,
-  and the image's HEALTHCHECK. It was green on the last pushed commit. The current changes, including a new
-  public-mode smoke step, have not run in CI yet.
+## Status of verification (28 December 2026)
+- **Verified on the development machine, without a model:**
+  - The backend: 1,798 tests pass on Windows (Python 3.14) and on Linux (Python 3.12), with no expected failures and nothing
+    skipped; the 13 tests of the sample service pass; rescoring the recorded runs gives exactly the recorded scores.
+  - The web app: type checks of the app and the browser tests, the production build, 37 browser flows and 40 accessibility
+    scans (WCAG 2.1 A and AA rules, light and dark) in Microsoft Edge, and screenshots at phone, tablet and desktop widths without
+    horizontal overflow.
+  - Copies of 13 saved databases from live runs, and one made by the first version, upgrade in place, also with two processes
+    starting at once: the integrity check passes and no row is lost.
+  - A new installation that follows the README works. One repair ran through it from the report to the engineer's approval, the live
+    check and the requester's confirmation, and one feature request from the report to the approved PRD and its tickets, both over
+    HTTP with a scripted stand-in for the model.
+  - Public mode starts with its examples, and all 20 write routes answer 403.
 - **Not verified:**
-  - an actual deployment to Render or Hugging Face
-  - load beyond the concurrency tests
-  - retrieval quality on a corpus larger than the few dozen bundled documents
-- **Not run live after the latest changes:** verified repair, privacy filtering, approval fingerprints, scoring v2 and
-  the new repair cases E12 and E13 were built and tested offline only, because no authorised model key was available.
-  Their effect on live accuracy is unknown.
-- **Live-model runs recorded on 2026-12-25, before those changes** (`gemini-flash-lite-latest`, free tier, scoring v1):
-  - S2, S3, S4 and the six unseen-style cases E6-E11 pass.
-  - S5 ends escalated, but only through the platform's enforced escalation: the model did not call the
-    escalation tool itself.
-  - **S1 (dashboard bug) failed all 5 runs today.**
-    - Each run fixed one of the two causes (BOUNCED in three runs, the timezone in two) and opened a PR with a partial
-      fix.
-    - Nothing reaches production without an engineer's merge, and after a merge the requester is asked to confirm.
-    - Even so, the agent does not finish this bug on its own on the free default model.
-    - A single run with `gemini-3.5-flash` on 2026-12-13 found and fixed both causes.
-  - See [EVALUATION.md](EVALUATION.md) for every run.
+  - The Docker image (no Docker on the development machine; CI builds it).
+  - A hosted deployment, load beyond the concurrency tests, and retrieval on a large set of documents.
+  - **The final version with a live model.** Thirteen scenarios ran once with `gemini-3.5-flash-lite` on an earlier version, and three
+    of them once more after a first round of corrections ([EVALUATION.md](EVALUATION.md)). Everything since was checked with scripted
+    model answers and replays of recorded runs, which show what the platform does with an answer, not how a model behaves.
+
+## The reply check (truthfulness of what a requester reads)
+- **It is a safety net made of English rules.** While a problem is not solved, a sentence a requester could read as a result
+  (solved, deployed, verified, approved, an exact amount) is rewritten or taken out, and the recorded status takes its place. On 40
+  sentences written after the last rule change and measured once (set 12, five kinds of problem no earlier set used), **3 of 20
+  misleading sentences still reached the requester** ("The outstanding amounts on new letters are accurate.", "The codes agents choose
+  show up in the call history as expected.", "Refunds for the extra debits will not be needed going forward.") and **6 of 20
+  legitimate ones were removed** (for example "The session token expires earlier on the app than on the web version."). Expect both
+  kinds of mistake with unusual wording. Earlier sets give lower numbers only because the rules were tuned on them.
+- **The recorded status is the reliable part.** The repair progress card and the recorded lines on the case page come from the
+  records, not from the model's words, and are right even when a sentence slips through.
+- **Strict mode** (`RECORD_ONLY_BUGS=true`) replaces the final reply to a business user on an open problem with the recorded progress: the
+  repair progress card where one exists, otherwise the recorded step (also for a complaint nobody has classified yet). Feature
+  requests and conversations that report no problem keep the ordinary reply.
+  No model text gets through, but neither do the model's questions and findings, so it is off by default.
+- Known gaps that were looked at and left: a claim that a fault is over in an idiom ("Wrong addresses are a thing of the past."),
+  a denied comparison ("The dashboard total is not above the ledger."), values in other units ("4.1 lakh"), and texts in other
+  languages, which are sent as they are with the recorded state added.
+- **Amounts** are compared with the records only when a sentence vouches for them ("the exact amount", "the correct total"). Then they
+  need an observation: the same value, from the named source, for its day and code, still current. A plain report of what a page shows
+  is kept as a finding (decision D68).
+- **Texts for staff** (tickets, approval and repair requests) lose only recognised false sentences, so normal repair descriptions stay.
+  A requester sees the recorded status of each repair attempt and request instead of the technical proposal (the agent's own
+  case summary is shown to everyone; in one recorded live run it began with the root cause); the PRD, decisions and
+  the approvals page are shown in full, because approvers have to read them.
+- **Duplicates and agreements** are also read with English rules. A real difference described in unusual words waits for one click by
+  a colleague; an agreement in other words needs one extra click. The check believes a person who states a difference or a confirmation.
+- **Confirmations** in a message are recognised in plain English only; anything unclear leaves the case open for the button.
+
+## Workflow limits
+- **After a reset of the sample service** every deployed repair is marked reverted in the same transaction, and a confirmation asked
+  before it is refused. A resolved or closed case keeps its status as history; its page says the repair is no longer installed.
+  The case list and dashboard still count it as resolved.
+- **A failing test unrelated to the repair** is recognised by running it on the unchanged code. That shows the repair did not cause
+  it, not what did; a flaky test can mislead it.
+- **Test protection** refuses some honest corrections of a test (for example of the SQL inside a check); the agent then needs a new
+  attempt. A test can still be too narrow; the outcome check decides whether a repair may be submitted.
+- **The live check after a merge** runs once: it shows the repair works at that moment, not that it keeps working.
+- **A deployment that was cut off** is undone only when every file has a known version; otherwise an engineer decides. Tested by
+  stopping it at every step and by killing processes; a power cut was not tested.
+- **A request to the sample service** may take 90 seconds; a badly overloaded computer can still time out.
+- **Token limits** can be exceeded by one answer, because tokens are reported afterwards. Request limits are exact.
+- **Tool answers** are capped at 5,000 characters; what does not fit is named and the agent has to ask for it. Long earlier solutions
+  are shortened in the prompt with the gap named. Case notes hold at most 16 short lines.
+- **Asking a good question, finding every cause and using past work** remain the model's judgement.
 
 ## Model / provider
 - **Free-tier quotas are the binding constraint.**
@@ -67,8 +92,7 @@
   Each integration would be one more tool behind the same guards.
 - "Deploy" means copying approved files into the prod copy of the sample service. That service has no staging or
   rollback, though a merge is refused if production changed since the attempt was made.
-- Production verification after a merge is done by the agent through the API/DB on its next turn, not by a
-  scheduled synthetic check.
+- The live service is checked after a merge and on request, not on a schedule.
 - **Outcome verification is specific to the sample dashboard.** `verify_fix` knows that endpoint's contract (the
   finance ledger, portfolios, IST days, channel split). For any other endpoint it reports `unsupported`: the repair
   request stays blocked and the case is escalated at once with the tested attempt, so a person verifies it. A new
@@ -76,11 +100,8 @@
 - **The compliance domain** comes from policy front matter (`final_authority`, `controls`). A policy without that
   metadata is not treated as a compliance control.
 - Stakeholders must open the case to participate; there is no inbound email/Slack channel.
-- **Fact-checking of replies:**
-  - After fix work, one extra model call compares the reply with what the platform recorded (attempts, test results,
-    PRs, escalations) and corrects contradicting claims.
-  - It is a model-based check, and other replies are constrained by the prompt only.
-  - The audit log makes every claim verifiable.
+- **Fact-checking of replies:** code checks every outgoing text against the records. After fix work, one extra model call looks for
+  subtler contradictions. The audit log keeps rejected drafts.
 
 ## Engineering
 - **Authentication** is a persona picker (the `X-User-Id` header).
@@ -97,10 +118,10 @@
 
   That contains accidents, not attacks: the code runs as the same OS user, so it could read anything that user can read,
   including `.env`. **Run the full workflow only on a machine you trust, with a model key you can revoke.** Public mode
-  switches code execution off entirely. Use a container or VM per run for untrusted repositories.
+  refuses to run user- or model-written code; only the built-in examples' fixed setup script runs, on an empty database. Use a container or VM per run for untrusted repositories.
 - **Public mode** is read-only by design: visitors can browse the labelled examples but cannot raise a request or watch
   the agent work. It uses its own database under `data/public-demo` and shows only example cases, so it cannot expose
-  an existing installation's work. That is the price of not running model-written code or spending a quota for anonymous visitors.
+  an existing installation's work. That is the price of not running model-written code, live agent turns or spending a quota for anonymous visitors.
 - **Rate limits and budgets** are in-process. The per-user write limit uses the `X-User-Id` header (or the IP address),
   which a client can change, so it limits honest overuse rather than a determined attacker.
 - **Retrieval** is keyword-based (BM25) unless `EMBEDDINGS_ENABLED=true`.

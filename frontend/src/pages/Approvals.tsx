@@ -32,7 +32,7 @@ export default function Approvals() {
           {loading && <div className="space-y-3">{[0, 1].map((i) => <Skeleton key={i} className="h-28 rounded-lg" />)}</div>}
           {empty && (me?.role === "requester" ? (
             <EmptyState icon={<ShieldCheck />} title="Approvals are made by approvers"
-              description="Priya (product manager) approves PRDs, Dev (engineer) merges pull requests and Kavita (compliance) reviews regulatory changes. Switch persona from the account menu to try one." />
+              description="Priya (product manager) approves PRDs, Dev (engineer) merges pull requests, Kavita (compliance) reviews regulatory changes and Neha (finance) decides who may see payment data. Switch persona from the account menu to try one." />
           ) : (
             <EmptyState icon={<ShieldCheck />} title="You're all caught up"
               description="Nothing needs a decision from you right now. New requests appear here and in your notifications." />

@@ -3,6 +3,7 @@ import { diffWords } from "diff";
 import { CheckCircle2, Circle, Download, FileText, GitCompareArrows, Handshake, ListChecks } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { ApprovalDetails } from "@/components/ApprovalDetails";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { ConflictCard } from "@/components/ConflictCard";
 import { Markdown } from "@/components/Markdown";
@@ -105,13 +106,21 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
         {detail.prd_approval && (
           <p className={cn("mt-2 rounded-md px-2.5 py-1.5 text-[12px]", detail.prd_approval.valid ? "bg-success/[0.07] text-success" : "bg-surface-2 text-fg-muted")}>
             {detail.prd_approval.valid
-              ? <>Engineering tickets allowed: {detail.prd_approval.reason}, and it covers exactly the current content.</>
+              ? <>Engineering tickets allowed: {detail.prd_approval.reason}, and it covers exactly the current content.
+                {!!detail.prd_approval.open_items && <span className="text-warning"> {detail.prd_approval.open_items} item{detail.prd_approval.open_items === 1 ? " was" : "s were"} still open; see below.</span>}</>
               : <><span className="font-medium text-fg">No valid approval for the current content:</span> {detail.prd_approval.reason}
                 {detail.prd_approval.open_conflicts.length > 0 && <> · open conflicts {detail.prd_approval.open_conflicts.join(", ")}</>}
                 . Engineering tickets stay blocked until it is approved again.</>}
           </p>
         )}
       </Card>
+
+      {!!detail.prd_open_items && !!(detail.prd_open_items.proposed_decisions?.length || detail.prd_open_items.open_questions?.length || detail.prd_open_items.missing_targets?.length) && (
+        <section>
+          <SectionLabel>Not settled yet</SectionLabel>
+          <ApprovalDetails details={{ ...detail.prd_open_items, confirmed_decisions: undefined }} />
+        </section>
+      )}
 
       {!!openConflicts.length && (
         <section>
@@ -167,11 +176,13 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono text-[11px] text-fg-subtle">D-{d.id}</span>
                   <span className="text-[12px] font-medium">{d.topic}</span>
-                  <Badge tone={DECISION_TONE[d.status]} className="ml-auto">{d.status}</Badge>
+                  <Badge tone={d.confirmation_asked_at && d.status === "proposed" ? "warning" : DECISION_TONE[d.status]} className="ml-auto">
+                    {d.confirmation_asked_at && d.status === "proposed" ? "waiting for confirmation" : d.status}</Badge>
                 </div>
                 <p className={cn("mt-1 text-[12.5px] text-fg", d.status === "superseded" && "line-through")}>{d.statement}</p>
+                {d.quote && <p className="mt-0.5 text-[12px] text-fg-muted">In their words: “{d.quote}”</p>}
                 <p className="mt-0.5 text-[11px] text-fg-subtle">
-                  from {userName(d.source_user)}{d.agreed_by ? ` · agreed by ${userName(d.agreed_by)}` : ""}{d.superseded_by ? ` · superseded by D-${d.superseded_by}` : ""}
+                  from {userName(d.source_user)}{d.agreed_by ? ` · agreed by ${userName(d.agreed_by)}` : ""}{d.confirmed_via ? { message: " in a message", app: " with the Confirm button", arbitration: " as the ruling on a conflict" }[d.confirmed_via] : ""}{d.superseded_by ? ` · superseded by D-${d.superseded_by}` : ""}
                 </p>
               </div>
             ))}

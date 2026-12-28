@@ -42,7 +42,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from resolver import config, sandbox
+from resolver import config, knowledge, sandbox
 
 IST = timezone(timedelta(hours=5, minutes=30))
 TOLERANCE = 0.005
@@ -89,6 +89,10 @@ def candidate_hash(workspace: Path) -> str:
     return _hash_files(workspace)
 
 
+def production_code_hash() -> str:
+    return _hash_files(sandbox.ensure_prod())
+
+
 def snapshot_hash() -> str:
     """Fingerprint of what the candidate is compared on: production data and production code."""
     prod = sandbox.ensure_prod()
@@ -110,7 +114,8 @@ def _snapshot_copy(dest: Path) -> Path:
     return dest
 
 
-def run_batch(code_dir: Path, db_path: Path, requests: list[tuple[str, dict]], timeout_s: int = 90) -> list[dict]:
+def run_batch(code_dir: Path, db_path: Path, requests: list[tuple[str, dict]],
+              timeout_s: int = sandbox.ANSWER_TIMEOUT_S) -> list[dict]:
     """GET every request against the service code in `code_dir`, in one isolated process."""
     req_file = db_path.with_suffix(".requests.json")
     req_file.write_text(json.dumps(requests), encoding="utf-8")
@@ -125,7 +130,7 @@ def run_batch(code_dir: Path, db_path: Path, requests: list[tuple[str, dict]], t
             except ValueError as e:
                 raise VerificationError(f"the batch output was not valid JSON ({e})") from None
             return check_batch(results, len(requests))
-    raise VerificationError(f"the code crashed while serving the requests:\n{out[-1200:]}")
+    raise VerificationError(f"the code crashed while serving the requests:\n{knowledge.ending(out, 1200)}")
 
 
 def check_batch(results, expected: int) -> list[dict]:
@@ -388,7 +393,8 @@ def verify_dashboard(workspace: Path, seed: int = 7) -> dict:
             {"name": "production snapshot vs finance ledger", **cov1, "mismatches": len(mismatches)},
             {"name": "changed fixture vs documented contract", **cov2, "mismatches": len(mismatches2)},
         ],
-        "checks": ["total_collected", "transactions", "by_channel sums to total", "unrelated endpoints unchanged"],
+        "checks": ["total collected", "transaction count", "every payment channel by name and amount",
+                   "channels add up to the total", "unrelated endpoints unchanged"],
         "unrelated_requests": len(probes), "unrelated_changed": len(changed),
     }
     examples = (mismatches[:EXAMPLES] + [{**m, "pass": "changed fixture"} for m in mismatches2[:2]]
@@ -402,9 +408,60 @@ def verify_dashboard(workspace: Path, seed: int = 7) -> dict:
             "mismatch_dates": sorted({m["date"] for m in mismatches})}
 
 
+def _profile_dashboard() -> str:
+    """How the UNCHANGED service differs from the reference, on every day and portfolio: fields, directions, days.
+    Shown before any repair, so a cause that explains one example is not mistaken for the whole problem."""
+    with tempfile.TemporaryDirectory(prefix="profile-") as tmp:
+        snap = _snapshot_copy(Path(tmp) / "snapshot.db")
+        reference, _, channels, days, portfolios = _references(snap)
+        keys = [(d, p) for d in days for p in ["ALL", *portfolios]]
+        requests = [("/dashboard/summary", {"date": d, **({} if p == "ALL" else {"portfolio": p})}) for d, p in keys]
+        mismatches, cov = _compare(run_batch(sandbox.ensure_prod(), snap, requests), keys, reference, channels)
+    if not mismatches:
+        return (f"Compared with the finance ledger on all {cov['days_total']} business days and every portfolio: "
+                f"no differences.")
+    lines = [f"Compared with the finance ledger on all {cov['days_total']} business days ({days[0]} to {days[-1]}):"]
+    for scope, rows in (("all portfolios together", [m for m in mismatches if m["portfolio"] == "ALL"]),
+                        ("filtered to one portfolio", [m for m in mismatches if m["portfolio"] != "ALL"])):
+        fields: dict[str, list] = {}
+        for m in rows:
+            fields.setdefault("by_channel" if m["field"].startswith("by_channel") else m["field"], []).append(m)
+        if not fields:
+            lines.append(f"- {scope}: no differences")
+        for field, ms in fields.items():
+            nums = [(m["actual"], m["expected"]) for m in ms if _number(m["actual"]) and _number(m["expected"])]
+            low, high = sum(a < e for a, e in nums), sum(a > e for a, e in nums)
+            wrong = {m["date"] for m in ms}
+            right = [d for d in days if d not in wrong]
+            ex = next((m for m in ms if _number(m["expected"])), ms[0])
+            lines.append(f"- {scope}, {field}: wrong on {len(wrong)} of {len(days)} days (too low {low} times, too high "
+                         f"{high} times), e.g. {ex['date']}{'' if ex['portfolio'] == 'ALL' else ' ' + ex['portfolio']}: "
+                         f"service {ex['actual']}, reference {ex['expected']}"
+                         + (f"; right on {', '.join(right[:4])}" if right and len(right) <= 12 else ""))
+    lines.append("A cause that explains only some of these fields, days or directions is not the whole problem.")
+    return "\n".join(lines)
+
+
 VERIFIERS = {
     "/dashboard/summary": ("dashboard_vs_ledger", verify_dashboard),
 }
+PROFILES = {"/dashboard/summary": _profile_dashboard}
+_profile_cache: dict[tuple[str, str], str] = {}
+
+
+def profile(path: str) -> str | None:
+    """How production differs from the independent reference for this endpoint, or None when the platform has no
+    reference for it (or the reference is unusable). Cached per version of the production data and code."""
+    path = path.split("?", 1)[0].rstrip("/") or "/"
+    if path not in PROFILES:
+        return None
+    key = (path, snapshot_hash())
+    if key not in _profile_cache:
+        try:
+            _profile_cache[key] = PROFILES[path]()
+        except (VerificationError, sandbox.PreviewError, OSError):
+            return None
+    return _profile_cache[key]
 
 
 def verifier_for(path: str):
@@ -417,7 +474,7 @@ def reconciliation_logs(dates: list[str], limit: int = 4) -> list[str]:
     if not log.exists():
         return []
     wanted = [f"business_date={d}" for d in dates[:limit]]
-    return [ln for ln in log.read_text(encoding="utf-8").splitlines()
+    return [ln for ln in sandbox.text_lines(log.read_text(encoding="utf-8"))
             if "reconciliation" in ln and any(w in ln for w in wanted)][:limit]
 
 

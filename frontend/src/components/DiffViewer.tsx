@@ -1,67 +1,15 @@
 import { ChevronDown, FileDiff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { CopyButton, escapeHtml, highlight, languageFor } from "@/components/Code";
+import { type FileDiffData, parseUnifiedDiff } from "@/lib/diff";
 import { cn } from "@/lib/utils";
-
-interface Line {
-  kind: "add" | "del" | "ctx" | "hunk";
-  text: string;
-  oldNo?: number;
-  newNo?: number;
-}
-
-interface FileDiffData {
-  path: string;
-  lines: Line[];
-  added: number;
-  removed: number;
-}
-
-/** Parses a unified diff (git or difflib style) into files with numbered lines. */
-export function parseUnifiedDiff(diff: string): FileDiffData[] {
-  const files: FileDiffData[] = [];
-  let file: FileDiffData | null = null;
-  let oldNo = 0;
-  let newNo = 0;
-  for (const raw of diff.split("\n")) {
-    if (raw.startsWith("diff --git")) continue;
-    if (raw.startsWith("--- ")) {
-      file = { path: raw.slice(4).replace(/^a\//, "").trim(), lines: [], added: 0, removed: 0 };
-      files.push(file);
-      continue;
-    }
-    if (raw.startsWith("+++ ")) {
-      const p = raw.slice(4).replace(/^b\//, "").trim();
-      if (file && p !== "/dev/null") file.path = p;
-      continue;
-    }
-    if (!file) {
-      file = { path: "changes", lines: [], added: 0, removed: 0 };
-      files.push(file);
-    }
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)/.exec(raw);
-    if (hunk) {
-      oldNo = Number(hunk[1]);
-      newNo = Number(hunk[2]);
-      file.lines.push({ kind: "hunk", text: raw });
-    } else if (raw.startsWith("+")) {
-      file.lines.push({ kind: "add", text: raw.slice(1), newNo: newNo++ });
-      file.added++;
-    } else if (raw.startsWith("-")) {
-      file.lines.push({ kind: "del", text: raw.slice(1), oldNo: oldNo++ });
-      file.removed++;
-    } else if (raw.startsWith(" ") || (raw === "" && file.lines.length)) {
-      file.lines.push({ kind: "ctx", text: raw.slice(1), oldNo: oldNo++, newNo: newNo++ });
-    }
-  }
-  return files.filter((f) => f.lines.length);
-}
 
 const rowTone = {
   add: "bg-success/10",
   del: "bg-danger/10",
   ctx: "",
   hunk: "bg-accent/8 text-fg-subtle",
+  note: "text-fg-subtle",
 };
 
 function FileBlock({ file, defaultOpen }: { file: FileDiffData; defaultOpen: boolean }) {
@@ -83,7 +31,7 @@ function FileBlock({ file, defaultOpen }: { file: FileDiffData; defaultOpen: boo
             <tbody>
               {file.lines.map((l, i) => (
                 <tr key={i} className={rowTone[l.kind]}>
-                  {l.kind === "hunk" ? (
+                  {l.kind === "hunk" || l.kind === "note" ? (
                     <td colSpan={4} className="px-3 py-1 text-[11.5px]">{l.text}</td>
                   ) : (
                     <>

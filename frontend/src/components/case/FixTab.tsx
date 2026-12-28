@@ -1,14 +1,18 @@
-import { Ban, CheckCircle2, FlaskConical, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Microscope, ShieldCheck, Target, XCircle } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Activity, AlertTriangle, Ban, CheckCircle2, FlaskRound, LockKeyhole, FlaskConical, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Microscope, RotateCw, ShieldCheck, Target, XCircle } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { CodeBlock } from "@/components/Code";
 import { DiffViewer } from "@/components/DiffViewer";
 import { Markdown } from "@/components/Markdown";
 import { Segmented } from "@/components/ui/controls";
+import { Button } from "@/components/ui/button";
 import { Badge, Card, EmptyState, SectionLabel, type Tone } from "@/components/ui/primitives";
+import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import type { CaseDetail, FixAttempt, Verification } from "@/lib/types";
+import type { CaseDetail, FixAttempt, PullRequest, Verification } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const TEST_TONE: Record<string, Tone> = { passed: "success", failed: "danger", error: "danger", not_run: "neutral" };
@@ -95,6 +99,41 @@ function VerificationPanel({ v }: { v: Verification }) {
   );
 }
 
+const FAILURE: Record<string, string> = {
+  test_authoring: "The agent's own new test could not run", assertion: "An assertion failed", existing_test: "An existing test failed",
+  service_error: "The service raised an error", timeout: "The tests ran out of time", unknown: "The run failed",
+};
+
+/** Notes for the engineer who takes over. Nothing in here counts as verification. */
+function Diagnostics({ a }: { a: FixAttempt }) {
+  const d = a.diagnostic?.status ? a.diagnostic : null;
+  return (
+    <>
+      {a.failure?.kind && <p className="text-[12px] text-fg-muted"><span className="font-medium text-fg">{FAILURE[a.failure.kind] ?? FAILURE.unknown}:</span> {a.failure.detail}</p>}
+      {d && (
+        <div className="rounded-md border border-warning/40 bg-warning/[0.06] px-2.5 py-2 text-[12px]" role="note" aria-label="Diagnostic, not verified">
+          <p className="flex items-center gap-1.5 font-medium text-fg"><Microscope className="size-3.5 text-warning" />
+            {d.status === "matches" ? "Promising but unverified: this code matches the reference" : d.status === "differs" ? "Unverified: this code still differs from the reference" : "Unverified: the comparison could not run"}</p>
+          {d.summary && <p className="mt-0.5 text-fg-muted">{d.summary}</p>}
+          <p className="mt-0.5 text-fg-subtle">For the engineer who takes over. The attempt never passed all required checks, so it was not submitted.</p>
+        </div>
+      )}
+      {!!a.corrections?.length && (
+        <details className="text-[12px]">
+          <summary className="cursor-pointer text-fg-muted hover:text-fg"><FlaskRound className="mr-1 inline size-3.5" />The agent corrected its own test {a.corrections.length === 1 ? "once" : `${a.corrections.length} times`} (the service code did not change)</summary>
+          {a.corrections.map((c, i) => (
+            <div key={i} className="mt-2 space-y-1.5">
+              <p className="text-fg-muted">{c.path}: {c.reason}</p>
+              <CodeBlock code={c.before} language="python" title="Before" maxHeight={180} />
+              <CodeBlock code={c.after} language="python" title="After" maxHeight={180} />
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
 /** The three independent pieces of evidence a repair request needs, and the platform's verdict. */
 function Evidence({ a }: { a: FixAttempt }) {
   const reg = REGRESSION[a.regression?.status ?? "not_run"] ?? REGRESSION.not_run;
@@ -120,8 +159,8 @@ function Evidence({ a }: { a: FixAttempt }) {
 }
 
 // "closed" = the case was closed while the pull request was still open (never merged).
-const PR_TONE: Record<string, "violet" | "danger" | "success" | "neutral"> = { merged: "violet", rejected: "danger", open: "success", closed: "neutral" };
-const PR_TONE_CLASS: Record<string, string> = { merged: "text-violet", rejected: "text-danger", open: "text-success", closed: "text-fg-subtle" };
+const PR_TONE: Record<string, "violet" | "danger" | "success" | "neutral"> = { merged: "violet", rejected: "danger", open: "success", closed: "neutral", reverted: "neutral" };
+const PR_TONE_CLASS: Record<string, string> = { merged: "text-violet", rejected: "text-danger", open: "text-success", closed: "text-fg-subtle", reverted: "text-fg-subtle" };
 
 function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; baseNo?: number }) {
   const [view, setView] = useState<"diff" | "tests">("diff");
@@ -136,8 +175,12 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
         <span className="ml-auto text-[11.5px] text-fg-subtle">{relativeTime(a.created_at)} · isolated workspace</span>
       </div>
       <div className="space-y-2 px-3.5 py-3 text-[12.5px]">
-        <p><span className="font-medium text-fg">Hypothesis:</span> <span className="text-fg-muted">{a.hypothesis}</span></p>
-        <p><span className="font-medium text-fg">Root cause:</span> <span className="text-fg-muted">{a.root_cause}</span></p>
+        {a.staff_only ? (
+          <p className="text-fg-muted" data-testid="attempt-status">{a.status_text}</p>
+        ) : (<>
+          <p><span className="font-medium text-fg">Hypothesis:</span> <span className="text-fg-muted">{a.hypothesis}</span></p>
+          <p><span className="font-medium text-fg">Root cause:</span> <span className="text-fg-muted">{a.root_cause}</span></p>
+        </>)}
         {a.test_status !== "not_run" && (
           <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface-2/50 px-2.5 py-1.5">
             <FlaskConical className="size-3.5 text-fg-subtle" />
@@ -149,8 +192,9 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
           </div>
         )}
         <Evidence a={a} />
+        <Diagnostics a={a} />
       </div>
-      <div className="border-t border-border px-3.5 py-3">
+      {!a.staff_only && <div className="border-t border-border px-3.5 py-3">
         <Segmented value={view} onChange={setView} className="mb-2.5" options={[
           { value: "diff", label: `Diff · ${a.changed_files.length} file${a.changed_files.length === 1 ? "" : "s"}` },
           { value: "tests", label: "Test log" },
@@ -158,8 +202,78 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
         {view === "diff" ? <DiffViewer diff={a.diff} />
           : a.test_output ? <CodeBlock code={a.test_output} language="bash" title="pytest output" maxHeight={380} />
             : <p className="text-[12.5px] text-fg-subtle">Tests have not run for this attempt.</p>}
-      </div>
+      </div>}
     </Card>
+  );
+}
+
+const LIVE: Record<string, { label: string; tone: Tone }> = {
+  pending: { label: "Not checked yet", tone: "warning" },
+  running: { label: "Checking", tone: "warning" },
+  passed: { label: "Passed", tone: "success" },
+  failed: { label: "Failed", tone: "danger" },
+  error: { label: "No result yet", tone: "danger" },
+  unsupported: { label: "Needs a person", tone: "warning" },
+};
+
+/** After a merge: does the live service give the right numbers? Only a passed check asks the requester to confirm. */
+function LiveCheck({ pr, detail, latest }: { pr: PullRequest; detail: CaseDetail; latest: boolean }) {
+  const { can } = useSession();
+  const qc = useQueryClient();
+  const again = useMutation({
+    mutationFn: () => api.checkLive(detail.case.id),
+    onSuccess: (r) => {
+      if (r.status === "passed") toast.success("The live check passed", { description: r.case_status === "awaiting_validation" ? "The requester can confirm now." : undefined });
+      else toast.warning(r.status === "failed" ? "The live check failed" : "The live check has no result", { description: r.summary });
+    },
+    onError: (e: Error) => toast.error("Could not run the live check", { description: e.message }),
+    onSettled: () => { qc.invalidateQueries({ queryKey: ["case", detail.case.id] }); qc.invalidateQueries({ queryKey: ["cases"] }); },
+  });
+  const live = pr.live_check ?? {};
+  const status = live.status;
+  const finished = ["resolved", "closed", "duplicate"].includes(detail.case.status);
+  if (!status && (finished || detail.case.status === "awaiting_validation")) return null; // merged by an older version, already settled
+  const shown = LIVE[status ?? "pending"] ?? LIVE.pending;
+  const mayRun = latest && !finished && can("approve:pr_merge") && !["passed", "running", "unsupported"].includes(status ?? "");
+  return (
+    <div className="rounded-md border border-border bg-surface-2/40 p-2.5 text-[12.5px]" role="group" aria-label={`Live check of PR-${pr.id}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Activity className="size-3.5 text-fg-subtle" />
+        <span className="font-medium text-fg">Live check after the deployment</span>
+        <Badge tone={shown.tone} dot>{shown.label}</Badge>
+        {status && live.at && <span className="text-[11.5px] text-fg-subtle">{relativeTime(live.at)}</span>}
+        {mayRun && <Button size="sm" variant="secondary" className="ml-auto" loading={again.isPending} onClick={() => again.mutate()}><RotateCw /> Check again</Button>}
+      </div>
+      {live.summary && <p className="mt-1.5 text-fg-muted">{live.summary}</p>}
+      {latest && !finished && status !== "passed" && <p className="mt-1 text-fg-subtle">The requester is asked to confirm only after this check has passed.</p>}
+    </div>
+  );
+}
+
+/** The deployment stopped half-way and production has content the platform does not know. Nothing else is deployed until an engineer has put it right. */
+function Recovery({ pr, detail }: { pr: PullRequest; detail: CaseDetail }) {
+  const { can } = useSession();
+  const qc = useQueryClient();
+  const again = useMutation({
+    mutationFn: () => api.checkLive(detail.case.id),
+    onSuccess: (r) => {
+      if (r.status === "recovery_required") toast.warning("Production is not one complete version yet", { description: r.summary });
+      else toast.success(r.status === "recovered" ? "Production is one complete version again" : "The repair is completely installed", { description: r.summary });
+    },
+    onError: (e: Error) => toast.error("Could not check production", { description: e.message }),
+    onSettled: () => { qc.invalidateQueries({ queryKey: ["case", detail.case.id] }); qc.invalidateQueries({ queryKey: ["cases"] }); },
+  });
+  return (
+    <div className="rounded-md border border-danger/40 bg-danger/[0.06] p-2.5 text-[12.5px]" role="group" aria-label={`Recovery after the deployment of PR-${pr.id}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <AlertTriangle className="size-3.5 text-danger" />
+        <span className="font-medium text-fg">Production needs recovery</span>
+        {can("approve:pr_merge") && <Button size="sm" variant="secondary" className="ml-auto" loading={again.isPending} onClick={() => again.mutate()}><RotateCw /> Check production again</Button>}
+      </div>
+      <p className="mt-1.5 text-fg-muted">The deployment was cut off, and the platform could not safely put production right by itself. No other repair can be prepared or deployed until this is settled.</p>
+      <ul className="mt-1.5 space-y-0.5">{pr.recovery!.detail.split("; ").map((line) => <li key={line} className="break-words text-fg">{line}</li>)}</ul>
+      {can("approve:pr_merge") && <p className="mt-1.5 text-fg-muted">Put in all files of the new version, or take all of them out, then check again.</p>}
+    </div>
   );
 }
 
@@ -184,7 +298,7 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
   }
   return (
     <div className="space-y-5 p-4">
-      {origin && (
+      {origin && !origin.staff_only && (
         <section>
           <SectionLabel>Root cause analysis</SectionLabel>
           <Card className="p-3.5">
@@ -222,17 +336,41 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
                 </div>
               </div>
               <div className="space-y-3 p-3.5">
+                {p.recovery && <Recovery pr={p} detail={detail} />}
+                {p.status === "merged" && <LiveCheck pr={p} detail={detail} latest={p.id === Math.max(...detail.pull_requests.filter((x) => x.status === "merged").map((x) => x.id))} />}
+                {p.status === "reverted" && (
+                  <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="pr-reverted">
+                    This repair was deployed, and a reset of the sample service removed it from production
+                    {p.live_check.reverted_at ? ` ${relativeTime(p.live_check.reverted_at)}` : ""}. It is not installed now, so it cannot be confirmed.
+                  </p>
+                )}
                 <Markdown>{p.description}</Markdown>
                 {p.review_comment && (
                   <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px]"><b className="font-medium">{userName(p.reviewer_id)}</b>: {p.review_comment}</p>
                 )}
-                <DiffViewer diff={p.diff} />
+                {!p.staff_only && <DiffViewer diff={p.diff} />}
                 {ap && <ApprovalCard approval={ap} compact />}
               </div>
             </Card>
           </section>
         );
       })}
+
+      {!!detail.blocked_edits?.length && (
+        <section>
+          <SectionLabel>Refused edits · {detail.blocked_edits.length}</SectionLabel>
+          <ul className="space-y-1.5">
+            {detail.blocked_edits.map((b, i) => (
+              <li key={i} className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-[12.5px]">
+                <LockKeyhole className="mt-0.5 size-3.5 shrink-0 text-danger" />
+                <span className="min-w-0 flex-1 text-fg-muted"><span className="break-all font-mono text-[11.5px] text-fg">{b.path}</span> {b.reason}</span>
+                <span className="shrink-0 text-[11.5px] text-fg-subtle">{relativeTime(b.at)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-[11.5px] text-fg-subtle">The agent tried to change a protected file. The platform refused and nothing was changed.</p>
+        </section>
+      )}
 
       <section>
         <SectionLabel>Fix attempts · newest first</SectionLabel>

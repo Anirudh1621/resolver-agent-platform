@@ -6,8 +6,10 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/Code";
+import { ConfirmDecisions } from "@/components/ConfirmDecisions";
 import { LogoMark } from "@/components/Logo";
 import { Markdown } from "@/components/Markdown";
+import { RecordedStatus, RepairProgress } from "@/components/RecordedStatus";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/overlay";
 import { Avatar, Badge, Kbd, Spinner } from "@/components/ui/primitives";
@@ -15,17 +17,21 @@ import { api } from "@/lib/api";
 import { absoluteTime, clockTime, eventText, relativeTime, ROLE_LABEL } from "@/lib/format";
 import { usePublicMode } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { CaseDetail, Message } from "@/lib/types";
+import type { CaseDetail, Message, StatusItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function eventIcon(text: string): { icon: LucideIcon; tone: string } {
   const t = text.toLowerCase();
   if (t.startsWith("i couldn't reach the ai model") || t.includes("not configured")) return { icon: AlertTriangle, tone: "text-danger" };
   if (t.includes("escalat")) return { icon: TriangleAlert, tone: "text-danger" };
+  if (t.startsWith("live check")) return t.includes(": passed.") ? { icon: ShieldCheck, tone: "text-success" } : { icon: AlertTriangle, tone: "text-danger" };
+  if (t.includes(" could not be deployed") || t.startsWith("the deployment of pr-")) return { icon: AlertTriangle, tone: "text-danger" };
+  if (t.includes(". offered instead: ")) return { icon: Info, tone: "text-warning" };
   if (t.startsWith("status:")) return { icon: CircleDot, tone: "text-accent" };
   if (t.startsWith("classif")) return { icon: Sparkles, tone: "text-violet" };
   if (t.includes("merged")) return { icon: GitMerge, tone: "text-success" };
   if (t.includes(" approved ap-") || t.includes(" rejected ap-")) return { icon: ShieldCheck, tone: "text-success" };
+  if (t.startsWith("decision d-") || t.includes(" confirmed decision") || t.includes(" rejected decision")) return { icon: Scale, tone: "text-fg-subtle" };
   if (t.includes("conflict")) return { icon: Scale, tone: "text-warning" };
   if (t.startsWith("notified")) return { icon: Bell, tone: "text-fg-subtle" };
   if (t.includes("follow-up") || t.startsWith("reminder")) return { icon: Clock3, tone: "text-warning" };
@@ -33,6 +39,18 @@ function eventIcon(text: string): { icon: LucideIcon; tone: string } {
   if (t.startsWith("continuing automatically")) return { icon: RotateCw, tone: "text-fg-subtle" };
   if (t.startsWith("marked as duplicate") || t.startsWith("duplicate report")) return { icon: CopyIcon, tone: "text-fg-subtle" };
   return { icon: Info, tone: "text-fg-subtle" };
+}
+
+/** True for a moment after the answer changed on an open page, so that a click meant for the old answer does not hit the new one. */
+function useJustChanged(version?: string) {
+  const [read, setRead] = useState(version);
+  const changed = !!read && !!version && read !== version;
+  useEffect(() => {
+    if (read === version) return;
+    const id = window.setTimeout(() => setRead(version), changed ? 2500 : 0);
+    return () => window.clearTimeout(id);
+  }, [read, version, changed]);
+  return changed;
 }
 
 /** The requester decides whether the delivered fix or answer solved the problem: confirm (resolves the case) or
@@ -46,15 +64,16 @@ function ValidationPanel({ detail }: { detail: CaseDetail }) {
   const isRequester = !!me && (me.id === c.requester_id || me.role === "admin");
   const done = () => { setReason(""); setReopening(false); qc.invalidateQueries({ queryKey: ["case", c.id] }); qc.invalidateQueries({ queryKey: ["cases"] }); };
   const confirm = useMutation({
-    mutationFn: () => api.confirm(c.id),
+    mutationFn: (version: string) => api.confirm(c.id, version),
     onSuccess: () => { toast.success("Thanks, the case is resolved"); done(); },
-    onError: (e: Error) => toast.error("Could not confirm", { description: e.message }),
+    onError: (e: Error) => { toast.error("Could not confirm", { description: e.message }); done(); },
   });
   const reopen = useMutation({
     mutationFn: () => api.reopen(c.id, reason.trim()),
     onSuccess: () => { toast.success("Case reopened", { description: "Resolver picks it up with what you wrote." }); done(); },
     onError: (e: Error) => toast.error("Could not reopen", { description: e.message }),
   });
+  const justChanged = useJustChanged(detail.to_confirm?.version);
   const awaiting = c.status === "awaiting_validation" && isRequester;
   const reopenable = ["resolved", "closed"].includes(c.status) && can("case.message") && !!me;
   if (!awaiting && !reopenable) return null;
@@ -62,13 +81,20 @@ function ValidationPanel({ detail }: { detail: CaseDetail }) {
     <div className="mx-4 mb-2 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 py-2.5 text-[12.5px] md:mx-6" role="region" aria-label="Confirm the outcome">
       {awaiting ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-0 flex-1 text-fg"><span className="font-medium">Did this solve your problem?</span> The case is resolved only when you confirm.</p>
-          <Button size="sm" variant="success" loading={confirm.isPending} onClick={() => confirm.mutate()}><CheckCircle2 /> Yes, it's solved</Button>
+          <p className="min-w-[220px] flex-1 text-fg"><span className="font-medium">Did this solve your problem?</span> The case is resolved only when you confirm.
+            <span role="status" className="font-medium">{justChanged && " The answer has just changed. Please read it first."}</span></p>
+          {detail.to_confirm?.text && (
+            <div role="group" aria-label="Answer to confirm" tabIndex={0}
+              className="order-first max-h-24 w-full overflow-y-auto whitespace-pre-line break-words text-fg-muted">
+              <span className="font-medium text-fg">Answer:</span> {detail.to_confirm.full_text ?? detail.to_confirm.text}
+            </div>
+          )}
+          <Button size="sm" variant="success" loading={confirm.isPending} disabled={justChanged} onClick={() => confirm.mutate(detail.to_confirm?.version ?? "")}><CheckCircle2 /> Yes, it's solved</Button>
           <Button size="sm" variant="secondary" onClick={() => setReopening((o) => !o)} aria-expanded={reopening}><RotateCcw /> No, still a problem</Button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="min-w-0 flex-1 text-fg-muted">This case is {c.status}{c.confirmed_by ? ` (confirmed by ${userName(c.confirmed_by)})` : ""}. Still seeing the problem?</p>
+          <p className="min-w-[220px] flex-1 text-fg-muted">This case is {c.status}{c.confirmed_by ? ` (confirmed by ${userName(c.confirmed_by)})` : ""}. Still seeing the problem?</p>
           <Button size="sm" variant="secondary" onClick={() => setReopening((o) => !o)} aria-expanded={reopening}><RotateCcw /> Reopen</Button>
         </div>
       )}
@@ -103,7 +129,7 @@ function EventRow({ m }: { m: Message }) {
   );
 }
 
-function MessageRow({ m, example }: { m: Message; example?: boolean }) {
+function MessageRow({ m, example, status }: { m: Message; example?: boolean; status?: StatusItem[] }) {
   const { userById } = useSession();
   const agent = m.author_type === "agent";
   const author = agent ? null : userById(m.author_id);
@@ -123,9 +149,10 @@ function MessageRow({ m, example }: { m: Message; example?: boolean }) {
             <time className="text-[11.5px] text-fg-subtle" dateTime={m.created_at}>{relativeTime(m.created_at)}</time>
           </Tooltip>
           {agent && m.meta?.steps != null && <span className="text-[11.5px] text-fg-subtle">· {m.meta.steps} step{m.meta.steps === 1 ? "" : "s"}</span>}
-          <CopyButton text={m.content} className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" />
+          <CopyButton text={m.content} className="absolute right-3 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" />
         </header>
         <Markdown className="mt-1">{m.content}</Markdown>
+        {status && <RecordedStatus items={status} className="mt-2.5" />}
       </div>
     </article>
   );
@@ -180,28 +207,73 @@ function suggestions(detail: CaseDetail, meId?: string): string[] {
 }
 
 const draftKey = (id: number) => `resolver.draft.${id}`;
+const shownKey = (id: number) => `resolver.draft.${id}.answer`;
+
+const TECHNICAL = /^(Fix attempt #|Tests for fix attempt #|Corrected its own test|Outcome verification for attempt #)/;
+
+/** Events that change where the case stands without the agent: a person's decision, a deployment that did not end normally, and the platform's live check. */
+const DECIDED = / (approved|rejected) AP-\d+|^Live check after|^PR-\d+ (could not be|is) deployed|^The deployment of PR-\d+ was cut off|AP-\d+ is waiting again/;
+
+/** Requesters read a conversation, not a build log: repair steps next to each other become one line they can open. */
+function foldTechnical(messages: Message[], engineering: boolean): (Message | Message[])[] {
+  if (engineering) return messages;
+  const out: (Message | Message[])[] = [];
+  for (const m of messages) {
+    const last = out[out.length - 1];
+    if (m.author_type !== "event" || !TECHNICAL.test(m.content)) out.push(m);
+    else if (Array.isArray(last)) last.push(m);
+    else out.push([m]);
+  }
+  return out;
+}
+
+function TechnicalSteps({ steps }: { steps: Message[] }) {
+  return (
+    <details className="group/steps">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-1 text-[12.5px] text-fg-muted hover:text-fg md:px-6 [&::-webkit-details-marker]:hidden">
+        <span className="flex size-5 shrink-0 items-center justify-center text-fg-subtle"><Wrench className="size-3.5" /></span>
+        Resolver worked on a repair in a separate copy · <span className="underline underline-offset-2">{steps.length} technical step{steps.length === 1 ? "" : "s"}</span>
+      </summary>
+      {steps.map((m) => <EventRow key={m.id} m={m} />)}
+    </details>
+  );
+}
 
 export function Conversation({ detail }: { detail: CaseDetail }) {
-  const { me } = useSession();
+  const { me, can } = useSession();
   const qc = useQueryClient();
   const c = detail.case;
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const lastCount = useRef(0);
   const [unseen, setUnseen] = useState(0);
   const [text, setText] = useState(() => sessionStorage.getItem(draftKey(c.id)) ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
+  // Which answer was on the page when they began to write. If it changes before they send, "yes" still means the one they saw.
+  const shown = useRef(sessionStorage.getItem(shownKey(c.id)) ?? "");
+  const write = (value: string, afresh = !text.trim()) => {
+    if (afresh) shown.current = detail.to_confirm?.version ?? "";
+    setText(value);
+  };
 
   // Drafts survive switching cases and live updates.
   useEffect(() => {
     setText(sessionStorage.getItem(draftKey(c.id)) ?? "");
+    shown.current = sessionStorage.getItem(shownKey(c.id)) ?? "";
     stick.current = true;
     lastCount.current = 0;
   }, [c.id]);
   useEffect(() => {
     try {
-      if (text) sessionStorage.setItem(draftKey(c.id), text);
-      else sessionStorage.removeItem(draftKey(c.id));
+      if (text) {
+        sessionStorage.setItem(draftKey(c.id), text);
+        sessionStorage.setItem(shownKey(c.id), shown.current);
+      } else {
+        sessionStorage.removeItem(draftKey(c.id));
+        sessionStorage.removeItem(shownKey(c.id));
+      }
     } catch {
       /* ignore */
     }
@@ -221,14 +293,27 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
     lastCount.current = detail.messages.length;
   }, [detail.messages.length, c.busy]);
 
+  // Text wraps and fonts load after the first paint, and panels open below: stay at the newest message meanwhile.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => { if (stick.current) el.scrollTop = el.scrollHeight; });
+    watch.observe(el);
+    if (content.current) watch.observe(content.current);
+    return () => watch.disconnect();
+  }, []);
+
   const onScroll = () => {
     const el = scroller.current!;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // Only the reader can leave the newest message, by moving up. A panel that opens below also changes the distance to the end.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
+    else if (el.scrollTop < lastTop.current - 1) stick.current = false;
+    lastTop.current = el.scrollTop;
     if (stick.current) setUnseen(0);
   };
 
   const send = useMutation({
-    mutationFn: (body: string) => api.sendMessage(c.id, body),
+    mutationFn: (body: string) => api.sendMessage(c.id, body, shown.current),
     onSuccess: () => {
       setText("");
       stick.current = true;
@@ -248,6 +333,13 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
   };
   const chips = useMemo(() => suggestions(detail, me?.id), [detail, me?.id]);
   const publicMode = usePublicMode();
+  const engineering = can("case.view_all");
+  const rows = useMemo(() => foldTechnical(detail.messages, engineering), [detail.messages, engineering]);
+  const lastReply = detail.messages.findLast((m) => m.author_type === "agent")?.id;  // the current state goes with the newest reply only
+  // ...unless something was decided after that reply. The agent may not have answered yet, and the state must be visible anyway.
+  // the progress card shows the repair's stage, so the recorded lines leave out what would only repeat it
+  const statusItems = (detail.status_items ?? []).filter((i) => !(detail.repair_status && i.part === "repair"));
+  const newerState = detail.messages.some((m) => m.author_type === "event" && m.id > (lastReply ?? 0) && DECIDED.test(m.content));
 
   // auto-size the composer
   useLayoutEffect(() => {
@@ -260,8 +352,14 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-surface">
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto py-3" aria-label="Conversation">
-        {detail.messages.map((m) => (m.author_type === "event" ? <EventRow key={m.id} m={m} /> : <MessageRow key={m.id} m={m} example={!!detail.case.is_example} />))}
-        {!!c.busy && <WorkingIndicator detail={detail} />}
+        <div ref={content}>
+          {rows.map((r) => (Array.isArray(r) ? <TechnicalSteps key={r[0].id} steps={r} />
+            : r.author_type === "event" ? <EventRow key={r.id} m={r} />
+              : <MessageRow key={r.id} m={r} example={!!detail.case.is_example} status={r.id === lastReply && !newerState ? statusItems : undefined} />))}
+          {detail.repair_status && <RepairProgress status={detail.repair_status} />}
+          {newerState && <RecordedStatus items={statusItems} className="mx-4 my-2 md:mx-6" />}
+          {!!c.busy && <WorkingIndicator detail={detail} />}
+        </div>
       </div>
 
       {unseen > 0 && (
@@ -287,7 +385,8 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
         </div>
       )}
 
-      {!publicMode && <ValidationPanel detail={detail} />}
+      {!publicMode && <ConfirmDecisions detail={detail} />}
+      {!publicMode && <ValidationPanel key={c.id} detail={detail} />}
 
       {publicMode ? (
         <div className="flex items-center gap-2 border-t border-border bg-surface px-4 py-3 text-[12.5px] text-fg-muted md:px-6">
@@ -297,14 +396,14 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
       <div className="border-t border-border bg-surface px-3 pb-3 pt-2 md:px-5">
         <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
           {chips.map((s) => (
-            <button key={s} onClick={() => { setText(s); area.current?.focus(); }}
+            <button key={s} onClick={() => { write(s, true); area.current?.focus(); }}
               className="shrink-0 rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[12px] text-fg-muted transition-colors hover:border-border-strong hover:text-fg">
               {s}
             </button>
           ))}
         </div>
         <div className="flex items-end gap-2 rounded-lg border border-border bg-bg-subtle p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-accent/50 focus-within:ring-[3px] focus-within:ring-accent/12">
-          <textarea ref={area} value={text} onChange={(e) => setText(e.target.value)} rows={1} maxLength={20000}
+          <textarea ref={area} value={text} onChange={(e) => write(e.target.value)} rows={1} maxLength={20000}
             aria-label="Reply to Resolver"
             placeholder={c.busy ? "Resolver is working. You can still add information…" : "Reply to Resolver…"}
             onKeyDown={(e) => {

@@ -78,6 +78,7 @@ export const usd = (v?: number | null) => (v == null ? "-" : v === 0 ? "$0.00" :
 export function eventText(text: string): string {
   return text
     .replace(/^Status: ([a-z_]+) -> ([a-z_]+)\./, (_, a: string, b: string) => `Status: ${STATUS_LABEL[a] ?? a} → ${STATUS_LABEL[b] ?? b}.`)
+    .replace(/^Classified as ([a-z_]+)/, (_, c: string) => `Classified as ${(CATEGORY_LABEL[c] ?? c).toLowerCase()}`)
     .replace(/ Comment: -\./g, "")
     .replace(/(?<!\.)\.\.(?!\.)/g, ".");
 }
@@ -99,6 +100,7 @@ export const STATUS_LABEL: Record<string, string> = {
   investigating: "Investigating",
   fixing: "Fixing",
   awaiting_review: "Awaiting review",
+  deployed: "Fix deployed",
   awaiting_approval: "Awaiting approval",
   in_progress: "In progress",
   awaiting_validation: "Awaiting validation",
@@ -114,6 +116,7 @@ export const ROLE_LABEL: Record<string, string> = {
   pm: "Product manager",
   engineer: "Engineer",
   compliance: "Compliance",
+  finance: "Finance",
   admin: "Admin",
 };
 
@@ -129,6 +132,7 @@ export const TRIGGER_LABEL: Record<string, string> = {
   followup: "Follow-up due",
   retry: "Automatic retry",
   manual_retry: "Manual retry",
+  live_check: "Live check failed",
 };
 
 export const APPROVAL_LABEL: Record<string, string> = {
@@ -136,6 +140,7 @@ export const APPROVAL_LABEL: Record<string, string> = {
   pr_merge: "Merge pull request",
   config_change: "Configuration change",
   compliance_review: "Compliance review",
+  data_access: "Data access",
   resolution: "Resolution sign-off",
 };
 export const approvalLabel = (kind?: string | null) => (kind ? APPROVAL_LABEL[kind] ?? humanize(kind) : "-");

@@ -31,6 +31,10 @@ def get_llm() -> LLMClient:
 
     s = config.settings
     if not s.llm_configured:
+        preset = config.PROVIDER_PRESETS.get(s.llm_provider, {})
+        if preset.get("base_url") and not config.same_address(s.llm_base_url, preset["base_url"]):
+            raise LLMNotConfigured(f"LLM_BASE_URL is not {s.llm_provider}'s own address, so {preset['key_env'] or 'no key'} is not sent "
+                                   f"to it. Set LLM_API_KEY to the key for that address (any text if it needs none).")
         raise LLMNotConfigured(
             f"LLM provider '{s.llm_provider}' is not configured. Set GEMINI_API_KEY (free key from "
             f"https://aistudio.google.com/apikey) or GROQ_API_KEY with LLM_PROVIDER=groq in .env, then restart."

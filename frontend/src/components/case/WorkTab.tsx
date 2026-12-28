@@ -3,6 +3,7 @@ import { AlarmClock, ClipboardList, Lock, ShieldCheck, Ticket as TicketIcon } fr
 import { useState } from "react";
 import { toast } from "sonner";
 import { ApprovalCard } from "@/components/ApprovalCard";
+import { Markdown } from "@/components/Markdown";
 import { TicketStatusControl } from "@/components/TicketStatusControl";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
@@ -76,6 +77,14 @@ export function WorkTab({ detail }: { detail: CaseDetail }) {
                       {!!t.depends_on.length && <span>· depends on {t.depends_on.map((d) => `TKT-${d}`).join(", ")}</span>}
                     </div>
                     {t.blocked_reason && t.status === "blocked" && <p className="mt-1.5 text-[12px] text-danger">Blocked: {t.blocked_reason}</p>}
+                    {t.description && (
+                      <details className="mt-1.5">
+                        <summary className="cursor-pointer text-[12px] text-fg-muted hover:text-fg">{t.kind === "bug_escalation" ? "Escalation report" : "Description"}</summary>
+                        <div className="mt-1.5 max-h-[420px] overflow-auto rounded-md border border-border bg-surface-2/40 p-2.5" tabIndex={0} role="region" aria-label={`TKT-${t.id} description`}>
+                          <Markdown>{t.description}</Markdown>
+                        </div>
+                      </details>
+                    )}
                     {!!t.acceptance_criteria.length && (
                       <details className="mt-1.5">
                         <summary className="cursor-pointer text-[12px] text-fg-muted hover:text-fg">{t.acceptance_criteria.length} acceptance criteria</summary>
@@ -105,9 +114,9 @@ export function WorkTab({ detail }: { detail: CaseDetail }) {
             {[...pending, ...done.slice(-5).reverse()].map((f) => (
               <li key={f.id} className={cn("flex items-start gap-2.5 rounded-md border border-border px-3 py-2 text-[12.5px]", f.status !== "pending" && "opacity-60")}>
                 <AlarmClock className={cn("mt-0.5 size-3.5 shrink-0", f.status === "pending" ? "text-warning" : "text-fg-subtle")} />
-                <span className="min-w-0 flex-1 text-fg">{f.reason}</span>
+                <span className="min-w-0 flex-1 text-fg">{f.reason}{!!f.auto && <span className="text-fg-subtle"> · scheduled by the platform</span>}</span>
                 <span className="shrink-0 text-[11.5px] text-fg-subtle" title={absoluteTime(f.due_at)}>
-                  {f.status === "pending" ? `due ${relativeTime(f.due_at)}` : "done"}
+                  {f.status === "pending" ? `due ${relativeTime(f.due_at)}` : f.status}
                 </span>
               </li>
             ))}

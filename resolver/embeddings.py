@@ -75,7 +75,7 @@ def _embed(texts: list[str]) -> list[list[float]]:
         headers["Authorization"] = f"Bearer {s.llm_api_key}"
     out: list[list[float]] = []
     # Short timeout: retrieval runs inside requests and agent turns, so a slow provider must not stall them.
-    with httpx.Client(timeout=12) as http:
+    with httpx.Client(timeout=12, follow_redirects=False) as http:  # the key stays with its address
         for i in range(0, len(texts), 32):
             r = _post_with_retry(http, f"{s.llm_base_url.rstrip('/')}/embeddings", headers,
                                  {"model": s.embedding_model, "input": texts[i:i + 32]})

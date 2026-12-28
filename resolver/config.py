@@ -46,6 +46,18 @@ PROVIDER_PRESETS = {
 }
 
 
+def same_address(a: str, b: str) -> bool:
+    return a.strip().rstrip("/").lower() == b.strip().rstrip("/").lower()
+
+
+def preset_key(preset: dict, base_url: str) -> str:
+    """The provider's own key (GEMINI_API_KEY, GROQ_API_KEY), only for the provider's own address. Any other address
+    needs a key that was given for it: LLM_API_KEY, or EVAL_<ROLE>_API_KEY in evaluations."""
+    if not preset["key_env"] or not preset["base_url"] or not same_address(base_url, preset["base_url"]):
+        return ""
+    return os.environ.get(preset["key_env"], "")
+
+
 def _bool(name: str, default: bool) -> bool:
     v = os.environ.get(name)
     return default if v is None else v.strip().lower() in ("1", "true", "yes", "on")
@@ -56,7 +68,7 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: os.environ.get("LLM_PROVIDER", "gemini"))
     llm_base_url: str = ""
     llm_model: str = ""
-    llm_api_key: str = ""
+    llm_api_key: str = field(default="", repr=False)  # never in a log line or traceback that prints the settings
     llm_min_interval_s: float = 0.0
     llm_timeout_s: float = field(default_factory=lambda: float(os.environ.get("LLM_TIMEOUT_S", "90")))
     llm_max_retries: int = field(default_factory=lambda: int(os.environ.get("LLM_MAX_RETRIES", "4")))
@@ -80,10 +92,13 @@ class Settings:
     # Wall-clock budget for one round of a turn: slow or retrying model calls cannot hold a case for hours.
     max_turn_seconds: int = field(default_factory=lambda: int(os.environ.get("MAX_TURN_SECONDS", "900")))
     # Before a reply that follows fix work is sent, the model checks it once against the recorded test/PR facts.
+    record_only_bugs: bool = field(default_factory=lambda: _bool("RECORD_ONLY_BUGS", False))
     fact_check_replies: bool = field(default_factory=lambda: _bool("FACT_CHECK_REPLIES", True))
     # Extra rounds a turn may run on its own when it used up its step budget mid-task (0 disables).
     max_continuations: int = field(default_factory=lambda: int(os.environ.get("MAX_CONTINUATIONS", "2")))
     max_fix_attempts: int = field(default_factory=lambda: int(os.environ.get("MAX_FIX_ATTEMPTS", "3")))
+    # free repairs of the agent's own test when that test could not run at all (typo, missing import); never for a failure
+    max_test_corrections: int = field(default_factory=lambda: int(os.environ.get("MAX_TEST_CORRECTIONS", "2")))
     autofix_enabled: bool = field(default_factory=lambda: _bool("AUTOFIX_ENABLED", True))
     # A bug classification must be at least this confident before the agent may change code.
     min_fix_confidence: float = field(default_factory=lambda: float(os.environ.get("MIN_FIX_CONFIDENCE", "0.6")))
@@ -93,6 +108,8 @@ class Settings:
     followup_interval_s: int = field(default_factory=lambda: int(os.environ.get("FOLLOWUP_INTERVAL_S", "60")))
     background_workers: bool = field(default_factory=lambda: _bool("BACKGROUND_WORKERS", True))
     approval_reminder_hours: float = field(default_factory=lambda: float(os.environ.get("APPROVAL_REMINDER_HOURS", "24")))
+    # The platform schedules a check itself when a case waits for a person and the agent forgot to.
+    auto_followup_hours: float = field(default_factory=lambda: float(os.environ.get("AUTO_FOLLOWUP_HOURS", "24")))
     # Injected demo faults switch themselves off after this many minutes (0 = never), so a shared demo recovers.
     fault_ttl_minutes: float = field(default_factory=lambda: float(os.environ.get("FAULT_TTL_MINUTES", "30")))
 
@@ -115,8 +132,7 @@ class Settings:
         preset = PROVIDER_PRESETS.get(self.llm_provider, PROVIDER_PRESETS["openai_compatible"])
         self.llm_base_url = os.environ.get("LLM_BASE_URL") or preset["base_url"]
         self.llm_model = os.environ.get("LLM_MODEL") or preset["model"]
-        key_env = preset["key_env"]
-        self.llm_api_key = os.environ.get("LLM_API_KEY") or (os.environ.get(key_env, "") if key_env else "")
+        self.llm_api_key = os.environ.get("LLM_API_KEY") or preset_key(preset, self.llm_base_url)
         self.llm_min_interval_s = float(os.environ.get("LLM_MIN_INTERVAL_S", preset["min_interval_s"]))
         self.embedding_model = os.environ.get("EMBEDDING_MODEL") or preset.get("embedding_model", "")
         if self.public_mode:  # nothing in a public demo may spend model quota or run code

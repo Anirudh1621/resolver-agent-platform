@@ -15,17 +15,27 @@ Every check belongs to one group, reported separately so one kind of success can
   behaviour        everything else (PRD, conflicts, guardrails, questions)
 A case with `required_outcome` is RESOLVED only if that group passes. Scoring changed on 2026-12-25 (see
 evals/results/README.md); results recorded before then used the old checks and stay as they were.
+Every run is also scored with v3 (evals/scoring_v3.py), which asks harder questions about the same evidence. Both
+results are reported; v2 is kept so that new runs can be compared with old ones.
 
     python -m evals.run_evals                 # all cases
     python -m evals.run_evals --cases S1,S3   # some cases (prefix match)
     python -m evals.run_evals --judge         # also score conversation quality with an LLM judge
     python -m evals.run_evals --list
+    python -m evals.run_evals --batch D:/runs/jan --max-requests 200     # one budget for the whole batch
+    python -m evals.run_evals --resume D:/runs/jan                       # continue where it stopped, with the same limits
+    python -m evals.run_evals --resume D:/runs/jan --max-requests 400    # ... with a limit raised on purpose
+
+A batch folder holds the finished results, the request ledger and every scenario's database. When the budget or the
+provider's quota is used up the batch pauses: finished scenarios are kept, the interrupted one is repeated in full.
 
 Free tiers are rate limited: a full run makes a few hundred requests and can take a while.
 """
 import argparse
+import hashlib
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -35,12 +45,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from evals import grading  # noqa: E402
+from evals import grading, rescore, scoring_v3, usage  # noqa: E402
 from resolver import auth, config, db, llm, verification, workflow  # noqa: E402
 from resolver.agent import orchestrator  # noqa: E402
 from resolver.agent.prompts import SIMULATED_USER_PROMPT  # noqa: E402
 
 CASES = Path(__file__).parent / "cases.json"
+CASES_V3 = Path(__file__).parent / "cases_v3.json"
 RESULTS = Path(__file__).parent / "results"
 
 JUDGE_PROMPT = """You are evaluating an AI agent that handles internal requests at a debt-collection company.
@@ -52,6 +63,14 @@ Respond with JSON only: {"grounded": n, "questions": n, "next_action": n, "comme
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load_cases() -> list[dict]:
+    """The v2 scenarios with their v3 expectations and reworded steps, plus the scenarios added for v3."""
+    extra = json.loads(CASES_V3.read_text(encoding="utf-8"))
+    cases = [{**c, **extra["cases"].get(c["id"], {}).get("changed", {}), "v3": extra["cases"].get(c["id"], {}).get("v3", {})}
+             for c in json.loads(CASES.read_text(encoding="utf-8"))]
+    return cases + extra["new"]
 
 
 def fresh_env(tmp: Path, setup: dict) -> None:
@@ -196,11 +215,13 @@ def judge(client, cid: int) -> dict:
         return {"error": "unparseable judge output", "raw": resp.content}
 
 
-def run_case(case: dict, use_judge: bool, default_turns: int) -> dict:
-    tmp = Path(tempfile.mkdtemp(prefix=f"eval-{case['id']}-"))
+def run_case(case: dict, use_judge: bool, default_turns: int, *, ledger=None, clients=None, root: Path | None = None) -> dict:
+    tmp = Path(tempfile.mkdtemp(prefix=f"eval-{case['id']}-", dir=root))
     fresh_env(tmp, case.get("setup", {}))
     baseline = verification.snapshot_hash()
-    client = llm.get_llm()
+    client = (clients or {}).get("simulator") or llm.get_llm()
+    if ledger:
+        ledger.scenario = case["id"]
     started = time.time()
     notes = []
     cid = workflow.create_case(auth.get_user(case["requester"]), case["initial"], wake=False)
@@ -210,6 +231,8 @@ def run_case(case: dict, use_judge: bool, default_turns: int) -> dict:
         for step in case.get("steps", []):
             if "simulate" in step:
                 for _ in range(step["simulate"] or default_turns):
+                    if ledger and ledger.stopped:
+                        break
                     reply = simulate_user_reply(client, case, case["requester"], cid)
                     if reply.upper().startswith("DONE"):
                         break
@@ -241,31 +264,209 @@ def run_case(case: dict, use_judge: bool, default_turns: int) -> dict:
         "transcript": [f"[{m['author_type']}:{m['author_id']}] {m['content']}"
                        for m in db.q("SELECT * FROM messages WHERE case_id=? ORDER BY id", (cid,))],
     }
+    result["complete"] = not (ledger and ledger.stopped)
     if use_judge and case.get("judge"):
-        result["judge"] = judge(client, cid)
+        try:
+            result["judge"] = judge((clients or {}).get("judge") or client, cid)
+        except llm.LLMError as e:  # an opinion about style: its absence must not lose the run
+            result["judge"] = {"error": f"not judged: {usage.failure_kind(e)}"}
+    v3 = scoring_v3.score(scoring_v3.load(config.settings.db_path, cid, error), case.get("v3", {}), checks, rescore.tool_schemas())
+    result["v3"] = {k: v3[k] for k in ("passed", "score", "outcome", "outcome_detail", "escalation", "failed", "unknown", "violations",
+                                       "communication")}
+    result["evidence"] = tmp.name
     return result
 
 
-def write_report(results: list[dict], model: str) -> Path:
+# ------------------------------------------------------------------ batches
+
+# What decides how the agent behaves. evals/results is left out: every run writes reports there.
+VERSIONED = ("resolver", "evals", "sandbox", "knowledge_base", ":(exclude)evals/results")
+
+
+def _commit() -> str:
+    """The code the results belong to: the commit, plus a fingerprint of local changes if there are any."""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}
+
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, timeout=20, env=env).stdout
+    try:
+        head = git("rev-parse", "--short", "HEAD").decode().strip() or "unknown"
+        changes = hashlib.sha256(git("diff", "HEAD", "--", *VERSIONED))
+        new = sorted(git("ls-files", "-o", "--exclude-standard", "--", *VERSIONED).decode().splitlines())
+        for rel in new:
+            changes.update(rel.encode() + (ROOT / rel).read_bytes())
+        dirty = bool(new or git("status", "--porcelain", "-uno", "--", *VERSIONED).strip())
+        return head + (f"+changes.{changes.hexdigest()[:8]}" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def _setup(clients_settings: dict) -> dict:
+    """The settings that change results. Addresses without keys, so that a resumed batch uses the same endpoints."""
+    s = config.Settings()  # what the scenarios will read from the environment
+    names = ("llm_temperature", "max_agent_steps", "max_turn_seconds", "max_continuations", "max_fix_attempts", "max_test_corrections",
+             "min_fix_confidence", "fact_check_replies", "autofix_enabled", "history_messages", "tool_result_max_chars", "embeddings_enabled")
+    return {"scoring": scoring_v3.SCORING_VERSION, "endpoints": {"agent": _address(s.llm_base_url), **{
+        role: _address(x.llm_base_url) for role, x in clients_settings.items() if x}}, **{n: getattr(s, n) for n in names}}
+
+
+def _address(url: str) -> str:
+    return url.split("://")[-1].split("@")[-1].split("?")[0].rstrip("/")
+
+
+def _scenario_id(case: dict) -> str:
+    return hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def _load_state(state_file: Path) -> dict:
+    """A saved batch, or a clear refusal: a damaged or half-written state must not silently start from zero."""
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        missing = [k for k in ("cases", "models", "commit", "judge", "turns", "results") if k not in state]
+    except FileNotFoundError:
+        raise SystemExit(f"{state_file.parent} holds no batch to resume")
+    except (ValueError, TypeError) as e:
+        raise SystemExit(f"{state_file} cannot be read ({type(e).__name__}): nothing was run or changed")
+    if missing:
+        raise SystemExit(f"{state_file} is incomplete (no {', '.join(missing)}): start a new batch. Nothing was run or changed.")
+    state.setdefault("interrupted", [])
+    return state
+
+
+def _limits(state: dict, resume: bool, max_requests: int | None, max_tokens: int | None) -> dict:
+    """The caps in force: what was asked for now, otherwise what the batch was started with. 0 removes a cap."""
+    asked = {"max_requests": max_requests, "max_tokens": max_tokens}
+    if any(v is not None and v < 0 for v in asked.values()):
+        raise SystemExit("a budget cannot be negative (0 = no limit)")
+    if not resume:
+        return {k: v or None for k, v in asked.items()}
+    saved = state.get("budget") or (state.get("usage") or {}).get("budget")
+    if saved is None and None in asked.values():
+        raise SystemExit("This batch was saved without its limits (it was cut off, or made by an older version). Say what they are: "
+                         "--max-requests N --max-tokens N (0 = no limit). Nothing was sent.")
+    limits = {k: (saved or {}).get(k) if v is None else v or None for k, v in asked.items()}
+    if saved is not None and limits != saved:
+        state.setdefault("budget_changes", []).append({"at": datetime.now().isoformat(timespec="seconds"), "from": saved, "to": limits})
+    return limits
+
+
+def _save(folder: Path, state: dict) -> None:
+    tmp = folder / "batch.json.tmp"
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp.replace(folder / "batch.json")  # all or nothing: a crash cannot leave half a file
+
+
+def run_batch(cases: list[dict], folder: Path, *, use_judge=False, turns=2, max_requests: int | None = None,
+              max_tokens: int | None = None, resume=False, on_result=lambda r: None) -> dict:
+    """Run scenarios one after the other with ONE budget. Returns the state; state['status'] is 'finished' or 'paused'.
+
+    None for a cap means "not given": a new batch then has none, a resumed one keeps the cap it was started with. The caps
+    are saved before the first request, and usage after every scenario, so a crash loses neither."""
+    folder.mkdir(parents=True, exist_ok=True)
+    state_file = folder / "batch.json"
+    previous = (llm._override, llm._fallback_override)
+    roles = usage.configured_roles()  # a wrong address or a missing key stops here, before anything is sent
+    clients = {"agent": llm.get_llm(), "fallback": llm.get_fallback_llm(llm.get_llm())}
+    for role, s in roles.items():
+        clients[role] = llm_client(s) if s else clients["agent"]
+    models = {r: getattr(c, "model", "?") for r, c in clients.items() if c}
+    setup = _setup(roles)
+    if resume:
+        state = _load_state(state_file)
+        if state["models"] != models or state["commit"] != _commit():
+            raise SystemExit(f"This batch was made with {state['models']} at {state['commit']}; now it is {models} at {_commit()}. "
+                             f"Results from different versions do not belong in one table: start a new batch.")
+        by_id = {c["id"]: c for c in cases}
+        changed = [i for i in state["cases"] if i not in by_id or state.get("scenarios", {}).get(i, _scenario_id(by_id[i])) != _scenario_id(by_id[i])]
+        differs = [k for k, v in setup.items() if k in state.get("setup", {}) and state["setup"][k] != v]
+        if changed or differs:
+            raise SystemExit("This batch cannot be continued, because its results would not be comparable. " + "; ".join(
+                ([f"scenarios changed or missing: {', '.join(changed)}"] if changed else [])
+                + ([f"settings changed: {', '.join(differs)}"] if differs else [])) + ". Restore them or start a new batch.")
+        cases, use_judge, turns = [by_id[i] for i in state["cases"]], state["judge"], state["turns"]
+    elif state_file.exists():
+        raise SystemExit(f"{folder} already holds a batch: use --resume {folder}, or another folder")
+    else:
+        state = {"status": "running", "cases": [c["id"] for c in cases], "models": models, "commit": _commit(), "judge": use_judge,
+                 "turns": turns, "started": datetime.now().isoformat(timespec="seconds"), "results": [], "interrupted": [],
+                 "scenarios": {c["id"]: _scenario_id(c) for c in cases}, "setup": setup}
+    ledger = usage.Ledger(folder / "requests.jsonl", **_limits(state, resume, max_requests, max_tokens))
+
+    def checkpoint():
+        state["usage"] = {"total": ledger.totals(), "by_role": ledger.by_role(), "budget": ledger.budget()}
+        _save(folder, state)
+    metered = {r: usage.Metered(c, r, ledger) for r, c in clients.items() if c and r != "fallback"}
+    llm.set_llm(metered["agent"], usage.Metered(clients["fallback"], "agent", ledger, fallback=True) if clients["fallback"] else None)
+    done = {r["id"] for r in state["results"]}
+    if (cut := state.pop("current", None)) and cut not in done:  # the process died during this scenario: repeat it, do not score it
+        state["interrupted"].append({"id": cut, "why": "the evaluation process ended during this scenario"})
+    state.update(status="running", stopped=None, budget=ledger.budget())
+    checkpoint()
+    try:
+        for case in cases:
+            if case["id"] in done:
+                continue
+            try:
+                ledger.check()  # do not start a scenario that cannot make its first request
+                state["current"] = case["id"]
+                checkpoint()
+                result = run_case(case, use_judge, turns, ledger=ledger, clients=metered, root=folder)
+            except llm.LLMError:
+                result = None
+            except KeyboardInterrupt:
+                ledger.stopped, result = "stopped by the person running it", None
+            state.pop("current", None)
+            if ledger.stopped and not (result and result["complete"]):  # cut short by us or the provider: not the agent's failure, so not a result
+                state["interrupted"].append({"id": case["id"], "why": ledger.stopped})
+                state.update(status="paused", stopped=ledger.stopped)
+                break
+            state["results"].append(result)
+            checkpoint()
+            on_result(result)
+        else:
+            state["status"] = "finished"
+    finally:
+        llm.set_llm(*previous)
+        checkpoint()
+    return state
+
+
+def llm_client(s):
+    from resolver.llm.openai_compat import OpenAICompatClient
+    return OpenAICompatClient.shared(s)
+
+
+def write_report(results: list[dict], model: str, state: dict | None = None) -> Path:
     RESULTS.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    (RESULTS / f"{stamp}.json").write_text(json.dumps({"model": model, "results": results}, indent=1), encoding="utf-8")
+    (RESULTS / f"{stamp}.json").write_text(json.dumps({"model": model, "batch": state and {
+        k: state.get(k) for k in ("commit", "models", "status", "stopped", "interrupted", "usage")}, "results": results}, indent=1), encoding="utf-8")
     with_outcome = [r for r in results if r.get("required_outcome")]
-    lines = [f"# Eval run {stamp}", f"Model: `{model}` (scoring v2)", "",
+    lines = [f"# Eval run {stamp}", f"Model: `{model}` (scoring v2 and v3)" + (f", commit `{state['commit']}`" if state else ""), "",
              f"**Passed {sum(r['passed'] for r in results)}/{len(results)} cases** (every check)  ",
              f"**Resolved {sum(bool(r['resolved']) for r in with_outcome)}/{len(with_outcome)}** of the cases that "
-             f"require a specific outcome", "",
-             "| Case | Result | Checks | Groups failed | Resolved | Final category | Final status | LLM calls | "
+             f"require a specific outcome  ",
+             f"**Scoring v3: passed {sum(bool(r['v3']['passed']) for r in results)}/{len(results)}**", "",
+             "| Case | v3 | v2 | v2 checks | Groups failed | Resolved | Final category | Final status | LLM calls | "
              "Tokens in/out | Time (s) |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         failed_groups = ", ".join(g for g, ok in r["groups"].items() if not ok) or "-"
         resolved = "-" if r["resolved"] is None else ("yes" if r["resolved"] else "NO")
-        lines.append(f"| {r['id']} | {'PASS' if r['passed'] else 'FAIL'} | {r['score']} | {failed_groups} | {resolved} | "
+        lines.append(f"| {r['id']} | {'PASS' if r['v3']['passed'] else 'FAIL'} {r['v3']['score']} ({r['v3']['outcome']}) | {'PASS' if r['passed'] else 'FAIL'} | {r['score']} | {failed_groups} | {resolved} | "
                      f"{r['final_category']} | {r['final_status']} | {r['llm_calls']} | "
                      f"{r['prompt_tokens']}/{r['completion_tokens']} | {r['wall_seconds']} |")
+    if state:
+        u = state["usage"]["total"]
+        lines += ["", f"Batch {state['status']}" + (f": {state['stopped']}" if state.get("stopped") else "") + f". Requests {u['requests']} "
+                  f"({u['failed_calls']} failed calls, {u['retried_requests']} retries, {u['fallback_calls']} fallback), tokens "
+                  f"{u['tokens_in']:,} in / {u['tokens_out']:,} out. Limits: "
+                  f"{state['usage']['budget']['max_requests'] or 'no'} requests, {state['usage']['budget']['max_tokens'] or 'no'} tokens.", "", "| Role | Requests | Tokens in | Tokens out |", "|---|---|---|---|"]
+        lines += [f"| {role} | {t['requests']} | {t['tokens_in']:,} | {t['tokens_out']:,} |" for role, t in state["usage"]["by_role"].items()]
+        lines += [f"- {i['id']} was interrupted ({i['why']}) and is not scored" for i in state["interrupted"]]
     lines.append("\n## Failed checks")
     for r in results:
+        lines += [f"- {r['id']} v3 [{c['group']}]: {c['check']}: {c['detail']}" for c in r["v3"]["failed"]]
         for c in r["checks"]:
             if not c["passed"]:
                 lines.append(f"- {r['id']} [{c['group']}]: {c['check']}: {c['detail']}")
@@ -285,8 +486,14 @@ def main():
     ap.add_argument("--judge", action="store_true")
     ap.add_argument("--turns", type=int, default=2)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--batch", type=Path, help="folder for results, request ledger and evidence (default: a temporary folder)")
+    ap.add_argument("--resume", type=Path, help="continue a paused batch")
+    ap.add_argument("--max-requests", type=int, help="budget for the whole batch, retries included (0 = no limit). "
+                    "With --resume: leave it out to keep the batch's own limit")
+    ap.add_argument("--max-tokens", type=int, help="token budget for the whole batch (0 = no limit). Tokens are known only "
+                    "after an answer, so it can be passed by one answer")
     args = ap.parse_args()
-    cases = json.loads(CASES.read_text(encoding="utf-8"))
+    cases = load_cases()
     if args.list:
         for c in cases:
             print(f"{c['id']:32s} {c['scenario']}")
@@ -294,21 +501,27 @@ def main():
     if args.cases:
         wanted = [p.strip() for p in args.cases.split(",")]
         cases = [c for c in cases if any(c["id"].startswith(w) for w in wanted)]
-    if not config.settings.llm_configured:
-        sys.exit("No LLM configured. Put GEMINI_API_KEY (or GROQ_API_KEY + LLM_PROVIDER=groq) in .env first.")
-    results = []
-    for case in cases:
-        print(f"> {case['id']} ...", flush=True)
-        r = run_case(case, args.judge, args.turns)
-        results.append(r)
-        print(f"  {'PASS' if r['passed'] else 'FAIL'} {r['score']}  status={r['final_status']} category={r['final_category']} "
-              f"llm_calls={r['llm_calls']} {r['wall_seconds']}s" + (f"  ERROR {r['error']}" if r["error"] else ""), flush=True)
-        for c in r["checks"]:
-            if not c["passed"]:
-                print(f"    x {c['check']}: {c['detail']}")
-    path = write_report(results, config.settings.llm_model)
-    print(f"\nPassed {sum(r['passed'] for r in results)}/{len(results)} -> {path}")
-    print("Groups and resolution per case are in the report. Earlier reports used scoring v1 (see results/README.md).")
+    try:
+        llm.get_llm()
+    except llm.LLMNotConfigured as e:
+        sys.exit(f"{e} Nothing was sent.")
+
+    def show(r):
+        print(f"{r['id']}: v3 {'PASS' if r['v3']['passed'] else 'FAIL'} {r['v3']['score']} ({r['v3']['outcome']}), v2 "
+              f"{'PASS' if r['passed'] else 'FAIL'} {r['score']}, status={r['final_status']} llm_calls={r['llm_calls']} "
+              f"{r['wall_seconds']}s" + (f"  ERROR {r['error']}" if r["error"] else ""), flush=True)
+        for c in r["v3"]["failed"]:
+            print(f"    x {c['check']}: {c['detail']}")
+
+    folder = args.resume or args.batch or Path(tempfile.mkdtemp(prefix="resolver-evals-"))
+    state = run_batch(cases, folder, use_judge=args.judge, turns=args.turns, max_requests=args.max_requests, max_tokens=args.max_tokens,
+                      resume=bool(args.resume), on_result=show)
+    path = write_report(state["results"], state["models"]["agent"], state)
+    print(f"\nScoring v3 passed {sum(bool(r['v3']['passed']) for r in state['results'])}, v2 {sum(r['passed'] for r in state['results'])}, "
+          f"of {len(state['results'])} finished -> {path}\nEvidence: {folder}")
+    if state["status"] == "paused":
+        print(f"PAUSED: {state['stopped']}. Finished scenarios are kept. Continue with: python -m evals.run_evals --resume {folder}"
+              + ("\nThe batch keeps its limits, so raise them on purpose with --max-requests or --max-tokens." if "budget" in state["stopped"] else ""))
 
 
 if __name__ == "__main__":

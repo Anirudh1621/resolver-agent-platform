@@ -15,7 +15,8 @@ import { Avatar, Badge, Card, Meter, SectionLabel, Skeleton } from "@/components
 import { api, downloadText } from "@/lib/api";
 import { CATEGORY_LABEL, compact, ms, pct, relativeTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import type { CaseDetail } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import type { CaseDetail, DuplicateAnswer } from "@/lib/types";
 
 function ContextDialog({ caseId, open, onOpenChange }: { caseId: number; open: boolean; onOpenChange: (o: boolean) => void }) {
   const q = useQuery({ queryKey: ["context", caseId], queryFn: () => api.caseContext(caseId), enabled: open });
@@ -29,10 +30,42 @@ function ContextDialog({ caseId, open, onOpenChange }: { caseId: number; open: b
   );
 }
 
+const STANDING: Record<DuplicateAnswer["standing"], { label: string; tone?: "warning" | "success" }> = {
+  different: { label: "Different problem", tone: "success" },
+  pending: { label: "Not confirmed", tone: "warning" },
+  not_different: { label: "Difference not accepted", tone: "warning" },
+};
+
+/** Staff compare two reports and say whether they are the same problem. Nothing is linked or merged here. */
+function DuplicateDecision({ caseId, other, refused }: { caseId: number; other: number; refused?: boolean }) {
+  const qc = useQueryClient();
+  const [comment, setComment] = useState("");
+  const decide = useMutation({
+    mutationFn: (different: boolean) => api.decideDuplicate(caseId, { other, different, comment }),
+    onSuccess: (_, different) => {
+      toast.success(different ? "Recorded: a different problem" : "Recorded: the difference is not accepted",
+        { description: different ? "Work on a repair can go on." : "No repair starts on this case until that is settled. The cases were not linked." });
+      setComment("");
+    },
+    onError: (e: Error) => toast.error("Decision not saved", { description: e.message }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["case", caseId] }),
+  });
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} className="h-8 min-w-48 flex-1"
+        aria-label={`What is different from case ${other}?`} placeholder="What is different (or the same)?" />
+      <Button size="sm" variant="secondary" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Confirm it is different</Button>
+      {!refused && <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Do not accept</Button>}
+    </div>
+  );
+}
+
 export function OverviewTab({ detail }: { detail: CaseDetail }) {
   const { userName, users, can } = useSession();
   const qc = useQueryClient();
   const c = detail.case;
+  const solved = c.status === "resolved" || !!c.confirmed_by;
+  const answer = (!solved && (detail.to_confirm?.full_text ?? detail.to_confirm?.text)) || c.resolution;  // the same words as above the button
   const cls = c.classification || {};
   const history = [...(cls.history ?? [])].reverse();
   const facts = Object.entries(c.facts || {});
@@ -122,10 +155,10 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           <p className="text-[13px] leading-relaxed text-fg">{c.summary}</p>
         </section>
       )}
-      {c.resolution && (
+      {answer && (
         <section>
-          <SectionLabel>Resolution</SectionLabel>
-          <p className="rounded-md border border-success/25 bg-success/[0.06] p-3 text-[13px] leading-relaxed text-fg">{c.resolution}</p>
+          <SectionLabel>{solved ? "Resolution" : "Answer (not confirmed)"}</SectionLabel>
+          <p className={cn("whitespace-pre-line break-words rounded-md border p-3 text-[13px] leading-relaxed text-fg", solved ? "border-success/25 bg-success/[0.06]" : "border-border bg-surface")}>{answer}</p>
         </section>
       )}
 
@@ -158,6 +191,33 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
               <li key={q} className="flex gap-2 text-[12.5px] text-fg"><CircleHelp className="mt-0.5 size-3.5 shrink-0 text-info" />{q}</li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {!!(detail.duplicate_check?.open.length || detail.duplicate_check?.dismissed.length) && (
+        <section>
+          <SectionLabel>Duplicate check</SectionLabel>
+          <div className="space-y-1.5 text-[12.5px]">
+            {detail.duplicate_check.open.map((d) => (
+              <div key={d.id} className="rounded-md border border-warning/40 bg-warning/[0.06] px-3 py-2 text-fg">
+                <Badge tone="warning">Not answered</Badge> Very similar to <Link to={`/cases/${d.id}`} className="text-accent underline underline-offset-2">#{d.id} {d.title}</Link>.
+                No repair can start until the cases are linked or a difference is confirmed.
+                {detail.duplicate_check?.may_decide && <DuplicateDecision caseId={c.id} other={d.id} />}
+              </div>
+            ))}
+            {detail.duplicate_check.dismissed.map((d) => (
+              <div key={d.id} className={cn("rounded-md border px-3 py-2", d.holds ? "border-warning/40 bg-warning/[0.06] text-fg" : "border-border text-fg-muted")}>
+                <Badge tone={STANDING[d.standing].tone}>{STANDING[d.standing].label}</Badge> <Link to={`/cases/${d.id}`} className="text-accent underline underline-offset-2">#{d.id}</Link>: {d.reason}{" "}
+                <span className="text-fg-subtle">({d.by === "agent" ? "Resolver's reason" : userName(d.by)}, {relativeTime(d.at)})</span>
+                {d.standing === "pending" && <p className="mt-1">Nobody on this case has described this difference.{d.holds && " No repair can start until they do or it is confirmed here."}</p>}
+                {d.standing === "not_different" && <p className="mt-1">Not accepted by {userName(d.confirmed_by ?? "")}.{d.holds && " No repair can start on this case."}</p>}
+                {d.standing === "different" && d.confirmed_via === "staff" && <p className="mt-1">Confirmed by {userName(d.confirmed_by ?? "")}.</p>}
+                {d.standing === "different" && d.confirmed_via === "report" && <p className="mt-1">Described by the people on this case.</p>}
+                {d.comment && <p className="mt-1">Comment: {d.comment}</p>}
+                {detail.duplicate_check?.may_decide && d.holds && <DuplicateDecision caseId={c.id} other={d.id} refused={d.standing === "not_different"} />}
+              </div>
+            ))}
+          </div>
         </section>
       )}
 

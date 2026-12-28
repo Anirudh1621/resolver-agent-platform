@@ -37,9 +37,14 @@ def current_prompt_sizes() -> dict:
     from resolver.agent import orchestrator, registry  # noqa: F401
     from resolver.agent.context import build_messages
     cid = workflow.create_case(auth.get_user("riya"), "The collection dashboard is showing incorrect numbers.", wake=False)
-    specs = json.dumps(registry.specs())
+    size = lambda names=None: len(json.dumps(registry.specs(names))) // 4  # noqa: E731
     text = sum(len(m["content"] or "") for m in build_messages(cid))
-    return {"tools": len(registry.specs()), "tool_spec_tokens_est": len(specs) // 4, "first_turn_text_tokens_est": text // 4}
+    from resolver.agent.prompts import SYSTEM_PROMPT
+    return {"tools": len(registry.specs()), "all_tool_tokens_est": size(),
+            "tool_tokens_by_stage_est": {"not classified": size(registry.offered(None)), "bug": size(registry.offered("bug")),
+                                         "feature": size(registry.offered("new_feature")),
+                                         "configuration": size(registry.offered("config_or_operational"))},
+            "system_prompt_tokens_est": len(SYSTEM_PROMPT) // 4, "first_turn_text_tokens_est": text // 4}
 
 
 def main():

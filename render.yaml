@@ -1,6 +1,7 @@
 # One-click deploy on Render's free web service tier (https://render.com).
 # Hosted copies run as a READ-ONLY public demo over labelled synthetic examples: no writes, no agent turns, no model
-# calls and no code execution, enforced on the server (see resolver/api/limits.py). No API key is needed for that.
+# calls and no user- or model-written code, enforced on the server (see resolver/api/limits.py and sandbox.py). Only the
+# built-in examples' fixed setup script runs code, once, on an empty database. No API key is needed for that.
 # To run the full workflow, run Resolver locally (README), where every persona can do everything.
 services:
   - type: web

@@ -151,10 +151,10 @@ def test_empty_final_reply_gets_one_retry_without_tools(new_case):
 def test_reply_written_as_tool_call_is_replaced(new_case):
     cid, _ = new_case()
     fake = FakeLLM([[call("list_source_files")], 'set_status(status="gathering_info", reason="waiting")',
-                    "I've drafted the PRD and asked the PM to review it."])
+                    "I've looked at the service files and am checking the numbers next."])
     llm.set_llm(fake)
     orchestrator.run_turn(cid)
-    assert agent_messages(cid) == ["I've drafted the PRD and asked the PM to review it."]
+    assert agent_messages(cid) == ["I've looked at the service files and am checking the numbers next."]
     assert "plain language" in fake.requests[2][-1]["content"]
     assert orchestrator._is_tool_call_text('`set_status(status="x")`')
     assert not orchestrator._is_tool_call_text("I checked set_status(...) and it is fine. Next I will ask Priya.")

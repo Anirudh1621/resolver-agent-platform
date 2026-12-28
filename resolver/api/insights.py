@@ -5,13 +5,13 @@ import re
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 
-from resolver import auth, config, db, events, metrics, workflow
+from resolver import auth, config, db, events, metrics, presentation, workflow
 from resolver.api.deps import User
 
 router = APIRouter(prefix="/api", tags=["insights"])
 EVAL_DIR = config.ROOT / "evals" / "results"
 KEY_EVENTS = ("case.created", "case.status", "case.reclassified", "case.escalated", "case.duplicate", "approval.decided",
-              "deploy.merged", "conflict.resolved", "fix.tests", "ticket.updated", "feedback", "prd.decision",
+              "deploy.merged", "deploy.checked", "deploy.failed", "deploy.recovery_required", "conflict.resolved", "fix.tests", "ticket.updated", "feedback", "prd.decision",
               "turn.llm_error", "turn.step_budget_exhausted", "fault.toggled", "sandbox.reset")
 
 
@@ -67,7 +67,7 @@ def overview(user=User):
         "recent_cases": [{"id": c["id"], "title": c["title"], "status": c["status"], "priority": c["priority"],
                           "category": (c["classification"] or {}).get("category"), "busy": bool(c["busy"]),
                           "updated_at": c["updated_at"]} for c in cases[:6]],
-        "activity": recent,
+        "activity": recent if auth.staff(user) else [presentation.for_user(r["case_id"], user).activity(r) for r in recent],
         "health": {
             "llm": {"provider": s.llm_provider, "model": s.llm_model, "configured": s.llm_configured},
             "last_call": last_calls[0] if last_calls else None,

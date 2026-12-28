@@ -1,6 +1,6 @@
 // Shapes returned by the Resolver API (resolver/api/*). Kept in one place so every screen agrees.
 
-export type Role = "requester" | "pm" | "engineer" | "compliance" | "admin";
+export type Role = "requester" | "pm" | "engineer" | "compliance" | "finance" | "admin";
 
 export interface User {
   id: string;
@@ -67,6 +67,8 @@ export interface CaseRecord {
   resolution: string;
   priority: string;
   duplicate_of: number | null;
+  /** This case is linked to a report the viewer may not open. */
+  duplicate_hidden?: boolean;
   participants: string[];
   busy: number;
   pending_retry: number;
@@ -83,6 +85,14 @@ export interface CaseRecord {
   updated_at: string;
 }
 
+/** One recorded fact about a case, written by the platform and never by the model. */
+export interface StatusItem {
+  tone: "done" | "pending" | "attention";
+  text: string;
+  /** "repair": only names the repair's stage, which the progress card shows */
+  part?: "repair";
+}
+
 export interface Message {
   id: number;
   case_id: number;
@@ -90,7 +100,7 @@ export interface Message {
   author_id: string | null;
   content: string;
   /** `scripted` marks agent-side messages written by a setup script (examples, browser-test fixtures), not a model. */
-  meta: { turn_id?: string; steps?: number; scripted?: "example" | "test_fixture" };
+  meta: { turn_id?: string; steps?: number; scripted?: "example" | "test_fixture"; status?: StatusItem[]; answer_shown?: string };
   created_at: string;
 }
 
@@ -145,6 +155,15 @@ export interface FixAttempt {
   verification?: Verification | null;
   /** Whether the platform would open a repair request from this attempt now, and why not. */
   gate?: { ok: boolean; reason: string; verification?: string };
+  /** Why the last full test run failed, classified by the platform. */
+  failure?: { kind?: string; detail?: string; file?: string | null } | null;
+  /** For engineers: how the code of an unverified attempt compares with the reference. Never counts as verification. */
+  diagnostic?: { status?: "matches" | "differs" | string; summary?: string; mismatches?: number } | null;
+  /** Repairs of the agent's own test that could not run. */
+  corrections?: { path: string; reason: string; before: string; after: string; created_at: string }[];
+  /** A requester's view: the proposal is kept for staff, and status_text gives the recorded status instead. */
+  staff_only?: boolean;
+  status_text?: string;
   created_at: string;
 }
 
@@ -177,9 +196,16 @@ export interface PullRequest {
   title: string;
   description: string;
   diff: string;
-  status: "open" | "merged" | "rejected";
+  /** A requester's view: the description is the recorded status, and the code change is kept for staff. */
+  staff_only?: boolean;
+  /** reverted: it was deployed, and a reset of the sample service removed it from production again. */
+  status: "open" | "merged" | "rejected" | "closed" | "reverted";
   reviewer_id: string | null;
   review_comment: string | null;
+  /** The platform's check of the live service after the merge. Empty for repairs merged by an older version. */
+  live_check: { status?: "pending" | "running" | "passed" | "failed" | "error" | "unsupported"; summary?: string; tries?: number; at?: string; reverted_at?: string };
+  /** The deployment was cut off and the platform could not prove what belongs in production: an engineer has to. */
+  recovery: { detail: string; at: string } | null;
   created_at: string;
   updated_at: string;
 }
@@ -202,6 +228,18 @@ export interface Ticket {
 
 export type TicketStatus = "todo" | "in_progress" | "blocked" | "done" | "wont_do";
 
+export interface ApprovalDetails {
+  changes?: { setting: string; current: unknown; proposed: unknown }[];
+  scope?: string;
+  reason?: string;
+  impact?: string;
+  warnings?: string[];
+  confirmed_decisions?: string[];
+  proposed_decisions?: string[];
+  open_questions?: string[];
+  missing_targets?: string[];
+}
+
 export interface Approval {
   id: number;
   case_id: number;
@@ -217,6 +255,9 @@ export interface Approval {
   case_title?: string;
   /** Why approving would be refused right now (stale content, open conflicts, failed repair evidence). */
   blockers?: string[];
+  details?: ApprovalDetails | null;
+  /** False for an approver who may decide but not open the case (Finance). */
+  can_open_case?: boolean;
 }
 
 export interface Decision {
@@ -228,6 +269,10 @@ export interface Decision {
   source_user: string | null;
   agreed_by: string | null;
   superseded_by: number | null;
+  /** The person's own words the decision was taken from. */
+  quote?: string | null;
+  confirmed_via?: "message" | "app" | "arbitration" | null;
+  confirmation_asked_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -259,6 +304,7 @@ export interface PrdApprovalState {
   pending_approval_id: number | null;
   open_conflicts: string[];
   prd_version: number | null;
+  open_items?: number;
 }
 
 export interface Prd {
@@ -286,7 +332,9 @@ export interface Followup {
   case_id: number;
   due_at: string;
   reason: string;
-  status: "pending" | "done";
+  status: "pending" | "done" | "cancelled";
+  /** Scheduled by the platform because the case waits for someone. */
+  auto?: number;
   created_at: string;
 }
 
@@ -344,6 +392,18 @@ export interface CaseDetail {
   metrics: Metrics;
   prd_approval?: PrdApprovalState;
   conflict_arbiters?: Record<string, "pm" | "compliance">;
+  status_items?: StatusItem[];
+  repair_status?: RepairStatus | null;
+  /** The answer that waits for the requester's confirmation. `version` is sent back, so an outdated page cannot confirm a newer answer. */
+  to_confirm?: { text: string; full_text?: string; version: string } | null;
+  prd_open_items?: ApprovalDetails;
+  /** Staff only. */
+  duplicate_check?: {
+    may_decide: boolean;
+    open: { id: number; title: string; status: string }[];
+    dismissed: DuplicateAnswer[];
+  } | null;
+  blocked_edits?: { at: string; path?: string; reason?: string }[];
 }
 
 export interface Notification {
@@ -530,4 +590,26 @@ export interface Health {
   public_mode?: boolean;
   limits?: { writes_per_minute: number | null; agent_concurrency: number };
   background_workers?: boolean;
+}
+
+/** Why a similar report is (or is said to be) another problem. `standing`: is that confirmed? `holds`: it keeps repairs waiting now. */
+export interface DuplicateAnswer {
+  id: number;
+  reason: string;
+  by: string;
+  at: string;
+  unconfirmed: boolean;
+  standing: "different" | "pending" | "not_different";
+  holds: boolean;
+  confirmed_via: "report" | "staff" | null;
+  confirmed_by: string | null;
+  comment: string;
+}
+
+export interface RepairStatus {
+  attempt: number | null;
+  stage: string;
+  title: string;
+  detail: string;
+  steps: ("done" | "waiting" | "attention")[];
 }

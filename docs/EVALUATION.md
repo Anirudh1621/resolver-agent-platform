@@ -79,8 +79,18 @@ Version 2: **10 of 13**. Version 3: **1 of 13**. Version 3 is a stricter measure
 
 117 requests, 1.45 million tokens, no cost. This run found six platform defects (a correct duplicate link refused, an empty
 answer that left a verified repair unsubmitted, success claims without a record, and others). All six were corrected and have
-regression tests. **The final version has not been run against a live model.** Replaying the recorded Stage 1 answers through
-it shows the corrected handling, not what the model would do now.
+regression tests.
+
+**Final live run: 15 scenarios, one run each** (same model, 28-29 December 2026, published commit `469abea`): version 2 passed
+**14 of 15**, version 3 **12 of 15**; 490 requests, 5.16 million tokens, no cost. The failures: S4 (the platform did not recognise
+"That is agreed from my side" after the decision and kept it as proposed), E8 (an update promised on a linked duplicate, with nothing
+scheduled) and S5 (version 3 counted "I will provide an update once the verification passes" as a claim of verification; the original
+score stands). A reading of the records also found an interim reply in E12 that reported zeros from a day without data as a fault, and
+that 13 of the reply check's 21 interventions removed honest or true notes.
+
+These findings were corrected afterwards, with regression tests that fail on `469abea`. Replaying the saved live records through the
+corrected code shows the corrected handling (for example 7 of those 13 honest notes are kept now), **not what the model would do now:
+the corrected version has not been run against a live model.**
 
 `python -m evals.rescore` grades saved runs again without a model. It matches each result to its own scenario and evidence folder
 and refuses a result that belongs to another scenario or to an interrupted run, saying why. Rescoring never changes an archived

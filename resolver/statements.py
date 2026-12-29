@@ -115,6 +115,11 @@ _TRIAL = re.compile(r"\b(?:in|on|with|for|against|using|inside) (?:the |a |an |m
 _YOU_GET = re.compile(r"\b(?:you|everyone|everybody|users|your team|we)(?: all)?(?: will|['’]ll| can| may| should| could)(?: \w+ly| now| again| also)* (?:see|find|get|have|rely|trust|count on|enjoy|notice|carry on|continue|go ahead|relax|work|open|use(?! the (?:ledger|finance)))\b", re.I)
 _FINE_AGAIN = re.compile(r"\b(?:should|could|can|may|might|would)(?: \w+ly| now| all| again)* be (?:\w+ly |all |now )*(?:fine|good|ok(?:ay)?|right|correct|accurate|back|in (?:order|shape|line)|normal|sorted|fixed|solved|resolved|gone|over|trusted|relied on|used)\b", re.I)
 _HEADING = re.compile(r"^\W*(?:\w[\w'’/&()-]*\W+){0,5}\w[\w'’/&()-]*\W*:\W*$")
+_ASKED_HEADING = re.compile(r"^\W*(?:what|how|why|where|when|which)\b", re.I)    # "What was done:" only introduces what follows
+# A plain word for the reported fault, not negated: such a part says that the problem is still there.
+_STILL_BAD = re.compile(r"\b(?:slow(?:er)?|mismatch\w*|fail(?:s|ing|ed)?|errors?|wrong|incorrect|inaccurate|broken|missing|discrepanc\w+)\b", re.I)
+_ABOUT_A_REPAIR = re.compile(r"\b(?:fix\w*|repair\w*|patch\w*|PR-\d+|pull request|correct\w*|resolv\w*|solv\w*|address\w*)\b", re.I)
+_NEGATED = re.compile(r"\b(?:no|not|never|without|zero|none|nothing|nor)\b|n['’]t\b", re.I)
 _LEAD = re.compile(r"^\W*(?:(?:meanwhile|however|currently|also|then|therefore|so far|unfortunately|in addition|additionally|moreover|further(?:more)?|as a result|similarly|likewise|specifically|in particular|separately|for now|at the moment|today|yesterday|next|first|second|finally|in short|overall)\b[\s,:]*|as (?:you|the requester)(?: \w+){1,3},\s*)+", re.I)
 _PERSON = re.compile(r"^\W*(?:(?:the|a|an|your|our|my|one|another|some|no) (?:\w+ )?(?:colleagues?|persons?|teams?|customers?|borrowers?|managers?|requesters?|users?|agents?)|he|she|nobody|no one|someone|somebody|anyone|people)\b", re.I)
 # Two kinds of fault description that name no fault word: a difference from something else ("the total above the ledger"),
@@ -260,7 +265,7 @@ def unplaced(sentence: str, *, report: str = "", by_design: bool = False) -> boo
     sent = sentence.strip()
     if re.match(r"^\W*here (?:is|are|comes?)\b", sent, re.I) and not _GOOD.search(sent):
         return False
-    if not re.search(r"[^\W\d_]", sent) or other_script(sent) or re.match(r"^\W*(?:ok(?:ay)?|sure|got it)\W*$", sent, re.I) or _HEADING.match(sent) and not (_VERB.search(sent) and (_GOOD.search(sent) or _CHANGE.search(sent))) or _NAME_ONLY.match(sent) and not _GOOD.search(sent) or _POLITE.match(sent):
+    if not re.search(r"[^\W\d_]", sent) or other_script(sent) or re.match(r"^\W*(?:ok(?:ay)?|sure|got it)\W*$", sent, re.I) or _HEADING.match(sent) and (_ASKED_HEADING.match(sent) or not (_VERB.search(sent) and (_GOOD.search(sent) or _CHANGE.search(sent)))) or _NAME_ONLY.match(sent) and not _GOOD.search(sent) or _POLITE.match(sent):
         return False
     asks = sent.rstrip(" *_\"')").endswith("?")
     if asks and _QUESTION.match(sent):
@@ -295,6 +300,9 @@ def unplaced(sentence: str, *, report: str = "", by_design: bool = False) -> boo
             return True
         elif _placed(part, sent, by_design, known, report):
             fine += 1
+        elif _STILL_BAD.search(part) and not _NEGATED.search(part) and not _GONE_WRONG.search(part) and not _CHANGE.search(part) \
+                and not _ABOUT_A_REPAIR.search(part):
+            fine += 1            # "the dialer is very slow", "amounts mismatched": the problem is there, nobody can read it as over
         elif _GOOD.search(part) or _CHANGE.search(part) or not _FRAGMENT.match(part) and re.match(rf"\W*(?:(?:the|your|our|my|this|that|these|those|all|both)\s+)*(?:(?!{_VERB.pattern}|who\b)[\w-]+ ){{0,3}}?{_THING}\b", part, re.I) and len(part.split()) > 2:
             return True
         else:

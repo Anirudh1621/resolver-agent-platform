@@ -61,6 +61,12 @@ _ASKS = re.compile(r"^[\W_]*(?:(?:so|and|just to confirm|to confirm|quick check|
                    r"(?:is it|is this|am i) (?:correct|right|confirmed|agreed|fine|ok(?:ay)?))(?: that| to| if| whether| with)?\b[\s,:]*", re.I)
 _MODAL = re.compile(r"^[\W_]*(?:(?:so|and|also|then)\b[\s,]*)?(?:should|shall|can|could|may|do|does|would|will|is|are)\b(?: (?:i|we|you|it) (?:want|need|like)(?: to)?)?", re.I)
 _OPEN_QUESTION = re.compile(r"\b(what|which|when|where|who|whom|whose|why|how)\b", re.I)
+# Who is speaking, written next to a confirmation: "agreed from my side", "confirmed by me as the head of collections".
+# Only the speaker themself ("my", "me", "our", "us") or their own role; "agreed by Neha" names someone else and is not skipped.
+_SPEAKER = re.compile(r"^(?:(?:from|on|for) (?:my|our) (?:side|end|part)|(?:by|from) (?:me|us)|as (?:the |a |an )?(?:[a-z-]+ ){0,3}?"
+                      r"(?:owner|head|lead|manager|controller|officer|approver|sponsor|director|requester)"
+                      r"(?: (?:of|for) (?:the )?(?:[a-z-]+ ){0,3}[a-z-]+)?)(?![\w'])[\s,:;.!–—-]*", re.I)
+_POINTERS = {"above", "same"}       # "I agree with the above": besides "that", "this" and "it", which are grammar words
 
 
 def _plain(text: str) -> str:
@@ -102,6 +108,30 @@ def _tokens(text: str) -> list[str]:
 
 def _sentences(text: str) -> list[str]:
     return [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+|;\s*", text or "") if re.search(r"\w", p)]
+
+
+def _limited(text: str) -> bool:
+    words = set(re.findall(r"[\w']+", _plain(text)))
+    return bool(words & _LIMITS) or bool(re.search(r"\d", text)) or any(_NEGATIVE_STEM.match(w) for w in words)
+
+
+def _after_lead(part: str) -> str | None:
+    """What follows the speaker's own confirmation at the start of `part` ("That is agreed from my side ..."), or None.
+    Words that only say who is speaking are skipped, unless they carry a limit ("as the owner of PL only")."""
+    lead = _LEAD.match(part)
+    if not lead:
+        return None
+    rest = part[lead.end():]
+    while (m := _SPEAKER.match(rest)) and not _limited(m.group()):
+        rest = rest[m.end():]
+    return rest
+
+
+def _confirms_back(part: str) -> bool:
+    """A sentence that does nothing but confirm what was just said: "That is agreed from my side.", "I agree with the above."
+    It can only point back to the sentence right before it; anything it adds ("but only for the pilot") makes it more than that."""
+    rest = _after_lead(part)
+    return rest is not None and "?" not in part and not set(_tokens(rest)) - _POINTERS
 
 
 def _passive(a: str, b: str, ta: list[str], tb: list[str]) -> bool:
@@ -198,7 +228,8 @@ def assess(message: str, statement: str, asked_before: str = "") -> tuple[bool, 
     best = ""
     for i, part in enumerate(parts):
         lead = _LEAD.match(part)
-        beside = any(0 <= j < len(parts) and _BARE.match(parts[j]) and _LEAD.match(parts[j]) for j in (i - 1, i + 1))
+        beside = any(0 <= j < len(parts) and _BARE.match(parts[j]) and _LEAD.match(parts[j]) for j in (i - 1, i + 1)) \
+            or i + 1 < len(parts) and _confirms_back(parts[i + 1])
         problem = _same(part[lead.end():] if lead else part, statement)
         if problem:
             if len(set(_tokens(part)) & set(_tokens(statement))) and (not best or "not" in problem.split("'")):
@@ -212,7 +243,7 @@ def assess(message: str, statement: str, asked_before: str = "") -> tuple[bool, 
             continue
         for other in parts[:i] + parts[i + 1:]:
             words = set(re.findall(r"[\w']+", _plain(other)))
-            if not _BARE.match(other) and (words & (_LIMITS | _POINTS_BACK) or re.search(r"\d", other)
+            if not _BARE.match(other) and not _confirms_back(other) and (words & (_LIMITS | _POINTS_BACK) or re.search(r"\d", other)
                                            or any(_NEGATIVE_STEM.match(w) for w in words)
                                            or set(_tokens(other)) & set(_tokens(statement))):
                 return False, "another part of their message may limit or change it: \"" + other[:120] + "\""

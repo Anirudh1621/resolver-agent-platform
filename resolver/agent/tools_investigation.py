@@ -1,5 +1,6 @@
 """Read-only investigation tools over the 'production' sample service:
 database, logs, source code, configuration and HTTP API."""
+import json
 import re
 import sqlite3
 import time
@@ -64,7 +65,19 @@ def query_database(ctx, sql):
     lines = [" | ".join(cols)] + [" | ".join("" if v is None else str(v) for v in r) for r in rows[:MAX_ROWS]]
     if more:
         lines.append(f"... more rows omitted (limit {MAX_ROWS}); aggregate or add LIMIT/WHERE")
-    return "\n".join(lines) if rows else " | ".join(cols) + "\n(0 rows)"
+    if not rows:
+        return " | ".join(cols) + "\n(0 rows)\n" + _NOTHING_MATCHED
+    if len(rows) == 1 and _AGGREGATE.search(stmt) and all(v is None or v == 0 for v in rows[0]):
+        lines.append("(every value is 0 or empty: COUNT gives 0 and SUM gives empty when no record matches. "
+                     + _NOTHING_MATCHED + ")")
+    return "\n".join(lines)
+
+
+# An empty answer is a fact about the question as much as about the data: a live run read zeros for a day after the data
+# ended as a dashboard fault. These notes say what an empty answer does and does not show; a real zero is still reported.
+_AGGREGATE = re.compile(r"\b(?:count|sum|total|avg|min|max)\s*\(", re.I)
+_NOTHING_MATCHED = ("No record matched these conditions. That alone does not show a fault: check that the dates and filters "
+                    "are inside the data (for example MIN and MAX of the date column).")
 
 
 @tool("read_logs", """
@@ -269,7 +282,10 @@ def call_service_api(ctx, path, params=None, attempt_id=None):
             out = sandbox.preview_api(Path(a["workspace"]), parts.path, merged)
         except sandbox.PreviewError as e:
             raise ToolError(f"fix attempt #{a['attempt_no']}: {e}")
-        return {**out, "ran_against": f"fix attempt #{a['attempt_no']} (not deployed; private copy of production data)"}
+        out = {**out, "ran_against": f"fix attempt #{a['attempt_no']} (not deployed; private copy of production data)"}
+        if note := _coverage_note(parts.path, merged):
+            out["data_coverage"] = note
+        return out
     try:
         out = sandbox.service_get(parts.path, merged)
     except sandbox.PreviewTimeout as e:
@@ -283,7 +299,32 @@ def call_service_api(ctx, path, params=None, attempt_id=None):
         if note:
             findings.store(ctx.case_id, "comparison", key, note[:findings.MAX_COMPARISON_CHARS])
             out["whole_period_comparison"] = note
+    if note := _coverage_note(parts.path, merged):
+        out["data_coverage"] = note
+        findings.store(ctx.case_id, "no_data", json.dumps(merged, sort_keys=True), note)   # read by the reply check too
     return out
+
+
+def _coverage_note(path: str, params: dict) -> str | None:
+    """For an endpoint the platform has a reference for: say when the request asks about days or a portfolio that the data
+    has no records for. Then a zero answer means "no data", not "wrong figure". None when the request is inside the data."""
+    if not verification.PROFILES.get(path.rstrip("/") or "/"):
+        return None
+    try:
+        days, portfolios = verification.data_coverage()
+    except (sqlite3.Error, OSError):
+        return None
+    if not days:
+        return None
+    missing = [v for v in params.values() if re.fullmatch(r"\d{4}-\d\d-\d\d", v) and v not in days]
+    asked = params.get("portfolio")
+    gaps = ([f"no payment or ledger records exist for {', '.join(missing)} (the data covers {days[0]} to {days[-1]})"] if missing else []) \
+        + ([f"no loans are in portfolio '{asked}' (portfolios: {', '.join(portfolios)})"]
+           if asked and asked.upper() not in {p.upper() for p in portfolios} else [])
+    if not gaps:
+        return None
+    return ("Data coverage: " + "; ".join(gaps) + ". A zero or empty answer here shows that there is no data, not that the "
+            "service is wrong. Check which day the requester meant (ask them if they did not say) and use days inside the data.")
 
 
 # Where evidence for a bug can come from. A run that never opened the logs missed the nightly reconciliation lines

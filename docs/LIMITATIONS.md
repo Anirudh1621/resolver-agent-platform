@@ -1,9 +1,10 @@
 # Known limitations and unresolved problems
 
-## Status of verification (28 December 2026)
+## Status of verification (29 December 2026)
 - **Verified on the development machine, without a model:**
-  - The backend: 1,798 tests pass on Windows (Python 3.14) and on Linux (Python 3.12), with no expected failures and nothing
-    skipped; the 13 tests of the sample service pass; rescoring the recorded runs gives exactly the recorded scores.
+  - The backend: 1,874 tests pass on Windows (Python 3.14), with no expected failures and nothing skipped (the version before
+    the last corrections also passed on Linux, Python 3.12, in CI); the 13 tests of the sample service pass; rescoring the
+    recorded runs gives exactly the recorded scores.
   - The web app: type checks of the app and the browser tests, the production build, 37 browser flows and 40 accessibility
     scans (WCAG 2.1 A and AA rules, light and dark) in Microsoft Edge, and screenshots at phone, tablet and desktop widths without
     horizontal overflow.
@@ -16,9 +17,9 @@
 - **Not verified:**
   - The Docker image (no Docker on the development machine; CI builds it).
   - A hosted deployment, load beyond the concurrency tests, and retrieval on a large set of documents.
-  - **The final version with a live model.** Thirteen scenarios ran once with `gemini-3.5-flash-lite` on an earlier version, and three
-    of them once more after a first round of corrections ([EVALUATION.md](EVALUATION.md)). Everything since was checked with scripted
-    model answers and replays of recorded runs, which show what the platform does with an answer, not how a model behaves.
+  - **The corrected version with a live model.** The published commit `469abea` ran once on 15 scenarios with `gemini-3.5-flash-lite`
+    ([EVALUATION.md](EVALUATION.md)). The corrections made after that run were checked with scripted model answers and replays of the
+    recorded runs, which show what the platform does with an answer, not how a model behaves.
 
 ## The reply check (truthfulness of what a requester reads)
 - **It is a safety net made of English rules.** While a problem is not solved, a sentence a requester could read as a result
@@ -28,6 +29,9 @@
   show up in the call history as expected.", "Refunds for the extra debits will not be needed going forward.") and **6 of 20
   legitimate ones were removed** (for example "The session token expires earlier on the app than on the web version."). Expect both
   kinds of mistake with unusual wording. Earlier sets give lower numbers only because the rules were tuned on them.
+- **In the live run it also removed honest text.** Of its 21 interventions in 15 scenarios, 5 removed a false or unsupported statement
+  and 13 removed honest or true notes, mostly in case notes rather than replies. After the corrections a replay keeps 7 of those 13; still
+  removed are, for example, a figure predicted for after a deployment and a true ledger figure in a sentence that names a payment status.
 - **The recorded status is the reliable part.** The repair progress card and the recorded lines on the case page come from the
   records, not from the model's words, and are right even when a sentence slips through.
 - **Strict mode** (`RECORD_ONLY_BUGS=true`) replaces the final reply to a business user on an open problem with the recorded progress: the

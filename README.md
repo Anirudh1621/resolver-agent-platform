@@ -145,10 +145,13 @@ The backend tests replay the agent with a scripted model: they test what the **p
 
 ## Evaluation, honestly
 
-- **Live model, 13 scenarios, one run each** (`gemini-3.5-flash-lite`, free tier, before the later corrections):
-  10 of 13 resolved under scoring version 2. Under the stricter version 3, which also fails a run for a false claim, an
-  invented agreement or a weakened test on the way, 1 of 13 passed. A later live run of three scenarios found six defects,
-  which were then corrected and covered by tests. **The final version has not been run against a live model.**
+- **Live model, 15 scenarios, one run each, on the published commit `469abea`** (`gemini-3.5-flash-lite`, free tier,
+  28-29 December 2026): 14 of 15 passed scoring version 2 and 12 of 15 the stricter version 3, which also fails a run for a
+  false claim, an invented agreement or a broken promise on the way. All four repairable scenarios ended with a verified
+  repair; nothing was deployed without review. The first baseline (13 scenarios, commit `98a1b92`) passed 10 and 1.
+- **After that run**, its findings (an agreement the checker did not recognise, zeros from a day without data reported as a
+  fault, an update promised on a linked duplicate, and several honest notes removed) were corrected and covered by tests.
+  **Those corrections were checked offline, by replaying the saved live records, not by a new live run.**
 - **Independent grading:** the evaluation grader runs the submitted repair against a clean copy of the data with its own
   implementation (104 checks per repair) and shares no code with the platform's own verifier.
 - **Reply check, offline:** on 40 new sentences written after the last rule change (set 12, measured once), 3 of 20

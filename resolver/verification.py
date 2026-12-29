@@ -464,6 +464,18 @@ def profile(path: str) -> str | None:
     return _profile_cache[key]
 
 
+_coverage_cache: dict[str, tuple[list[str], list[str]]] = {}
+
+
+def data_coverage() -> tuple[list[str], list[str]]:
+    """The business days and portfolios that production has records for (payments or the finance ledger).
+    A live run asked the dashboard about a day after the data ends, got zeros and reported them as a fault."""
+    key = snapshot_hash()
+    if key not in _coverage_cache:
+        _coverage_cache[key] = _domain(sandbox.ensure_prod() / "data" / "collections.db")
+    return _coverage_cache[key]
+
+
 def verifier_for(path: str):
     return VERIFIERS.get(path.split("?", 1)[0].rstrip("/") or "/")
 

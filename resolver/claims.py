@@ -33,7 +33,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from resolver import auth, db, delivery, duplicates, evidence, statements
+from resolver import auth, db, delivery, duplicates, evidence, findings, statements, verification
 
 ROLE_NAMES = {"pm": "Product", "engineer": "Engineering", "compliance": "Compliance", "finance": "Finance",
               "admin": "the platform administrator"}
@@ -159,7 +159,8 @@ def progress(s: dict) -> tuple[str, str]:
     if s["case_status"] == "closed":
         return "closed", "the case was closed, and no change to the live service is recorded"
     if s["case_status"] == "duplicate":
-        return "linked", "this report is linked to another one, and no solution is recorded there yet"
+        return "linked", ("this report is linked to another one, and no solution is recorded there yet. You will get a message here "
+                          "when that case is resolved or closed")
     return "investigating", "no change to the live service is recorded, so nothing shows that the problem is gone"
 
 
@@ -366,6 +367,17 @@ _ROLE_WORDS = {
 }
 
 
+def _decider_words(sent: str, m: re.Match) -> str:
+    """The words that can name who decides: the clause before the deciding word ("..., Finance will decide") and the rest of its
+    own clause ("rests with Finance"). The people listed after "between" or "among" are the parties of the conflict, not deciders:
+    "Priya will arbitrate the conflict between Arjun and Neha (Finance)"."""
+    before = sent[max(0, m.start() - 90):m.start()]
+    before = before[max(before.rfind(","), before.rfind(";"), before.rfind(":")) + 1:]
+    after = re.split(r"[,;:.?!]", sent[m.end():], maxsplit=1)[0]
+    parties = re.compile(r"\b(?:between|among)\b.*", re.I | re.S)
+    return parties.sub("", before) + " " + parties.sub("", after)
+
+
 def _people(s: str) -> dict[str, str]:
     """Departments a sentence names, directly or by a person's first name: {role: the words used}."""
     found = {}
@@ -507,9 +519,16 @@ _ABOUT_SERVICE = re.compile(rf"\b(?:{_THING}|{_TROUBLE}|all clear)\b", re.I)
 _AWAITING = re.compile(r"\b(?:fix|repair|patch|correction|pull request|PR|repair request|change)\b[^.;,]{0,30}\b(?:is|are|now|currently|been)\b[^.;,]{0,20}\b(?:under|in|submitted for|sent for)\b"
                        r"[^.;,]{0,25}\b(?:review|approval|sign-?off)\b", re.I)
 PROMISE = re.compile(r"\b(i|we)(['’]ll|\b[^.\n]{0,60}? will| am monitoring| are monitoring)\b[^.\n]*\b(follow up|keep you (updated|"
-                     r"posted|informed)|let you know|update you|get back to you|notify you|check back|check again|be in touch)\b", re.I)
+                     r"posted|informed)|let you know|update you|get back to you|notify you|check back|check again|be in touch|"
+                     r"(send|give|provide|share|post|email|message)( you)?\b[^.\n]{0,30}?\b(updates?|status|news|progress))\b|"
+                     r"\byou(['’]ll| will)( \w+){0,3}? (receive|get|hear)\b[^.\n]{0,40}?\b(updates?|news|progress|back|from (me|us))\b", re.I)
+# What a linked duplicate may promise: the platform's one message when the case it is linked to is resolved or closed.
+_ON_RESOLUTION = re.compile(r"\b(?:when|once|as soon as|after)\b[^.\n]{0,60}\b(?:resolved|closed|resolution|solved)\b", re.I)
+_INTERIM = re.compile(r"\b(?:updates?|progress|news|status|developments?|tomorrow|today|tonight|daily|weekly|regularly|"
+                      r"by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|the end))\b", re.I)
 _EVERYONE = re.compile(r"\b(everyone|everybody|all (the )?(parties|stakeholders|teams)|both (sides|parties|teams|stakeholders))\b.{0,20}\b(agreed?|aligned|confirmed)\b", re.I)
-_YOU_AGREED = re.compile(r"\b(you(['’]ve| have)?|as) (already |also )?(agreed|confirmed|approved)\b", re.I)
+_YOU_AGREED = re.compile(r"\b(?:(?:you(?:['’]ve| have)?|as) (?:already |also )?(?:agreed|confirmed|approved)|"
+                         r"(?:thank(?:s| you)|grateful) for (?:your )?(?:agreeing|confirming|approving|confirmation|approval|agreement))\b", re.I)
 # A setting or an access that is said to be in place. An approval allows a change; a person still has to make it.
 _APPLIED = re.compile(rf"\b(access|permissions?)\b.{{0,40}}\b(has been|have been|is now|are now) {_ADV}(granted|enabled|given|added|activated|opened)\b|"
                       rf"\byou (now have|have been (given|granted)|can now use) .{{0,30}}\b(access|permission|export)\b|"
@@ -738,7 +757,7 @@ def check(case_id: int, text: str, st: dict | None = None, describes_repair: boo
             no("the failing test fails in the same way without the repair, so neither the repair nor old figures explain it, and its cause is not known")
         if s["conflicts"] and (m := _DECIDER.search(sent)) and not _NEG.search(sent):
             allowed = {c["arbiter"] for c in s["conflicts"]} | {"admin"}
-            wrong = set(_people(sent[max(0, m.start() - 90):])) & set(ROLE_NAMES) - allowed
+            wrong = set(_people(_decider_words(sent, m))) & set(ROLE_NAMES) - allowed
             if wrong:
                 no(f"only {' or '.join(sorted(ROLE_NAMES[r] for r in allowed - {'admin'}))} can decide this conflict, not "
                    f"{' or '.join(sorted(ROLE_NAMES[r] for r in wrong))}")
@@ -747,13 +766,21 @@ def check(case_id: int, text: str, st: dict | None = None, describes_repair: boo
             if "engineer" in _people(subject[-60:]) and not s["deployed"] and not re.search(
                     r"\b(ticket|receipt)\b", sent, re.I) and not _engineer_spoke(case_id):
                 no("no engineer has confirmed anything on this case")
+        if s["case_status"] == "duplicate" and for_reader and PROMISE.search(_plain(sent)) \
+                and not (_ON_RESOLUTION.search(sent) and not _INTERIM.search(sent)):
+            # A linked report has no work of its own: its follow-ups are cancelled, and the only message the platform sends is
+            # the one when the case it is linked to is resolved or closed (left_out() says so). Any other promise is not kept.
+            no("this report is linked to another case: the requester gets a message only when that case is resolved or closed, "
+               "and nothing else is scheduled")
         waiting = s["awaiting_confirmation"]
         if (waiting or s["conflicts"]) and _find(_EVERYONE, sent):
             no("not everybody has agreed: " + (f"D-{waiting[0]['id']} waits for a confirmation" if waiting else f"CF-{s['conflicts'][0]['id']} is open"))
         for d in waiting:
             u = auth.get_user(d["source_user"]) if d["source_user"] else None
             topic = set(re.findall(r"[a-z]{4,}|\d+", d["statement"].lower()))
-            theirs = u and _find(re.compile(rf"\b{re.escape(u['name'].split()[0])}\b.{{0,40}}\b(agreed|confirmed|approved|accepted)\b"), sent)
+            # "(Head of Collections Operations)" between the name and the verb is a description, not a change of subject
+            theirs = u and _find(re.compile(rf"\b{re.escape(u['name'].split()[0])}\b.{{0,40}}\b(agreed|confirmed|approved|accepted)\b"),
+                                 re.sub(r"\s*\([^()]{0,80}\)", "", sent))
             if theirs or u and u["id"] == s["requester_id"] and _find(_YOU_AGREED, sent) \
                     and len(topic & set(re.findall(r"[a-z]{4,}|\d+", sent.lower()))) * 2 >= max(1, len(topic)):
                 no(f"{u['name']} has not confirmed D-{d['id']} yet")
@@ -768,8 +795,54 @@ def check(case_id: int, text: str, st: dict | None = None, describes_repair: boo
             observed = evidence.current(evidence.of_case(case_id)) if observed is None else observed   # read once, when an amount is claimed
             if why := _unsupported_amount(sent, amounts, observed):
                 out.append(Problem(sent, why))
+        if for_reader and not any(p.sentence == sent for p in out) and (why := _empty_result_problem(case_id, sent)):
+            out.append(Problem(sent, why))
     unique = {(p.sentence, p.reason): p for p in out}
     return list(unique.values())
+
+
+# ------------------------------------------------------------------ empty answers: no data is not a wrong figure
+
+_ZERO_SEEN = re.compile(r"\b(?:zero|0|no|nothing|empty|blank)\b(?:\W+\w+){0,3}?\W+(?:collect\w*|transactions?|payments?|amounts?|totals?|"
+                        r"figures?|numbers?|results?)\b|\b(?:return\w*|show\w*|report\w*)\s+(?:nothing|zeros?|0|empty|blank)\b", re.I)
+_SAYS_NO_DATA = re.compile(r"\bno (?:records?|data)\b|\b(?:outside|beyond|after|before) (?:the )?(?:data|records|range|available)\b", re.I)
+_SERVICE = re.compile(r"\b(?:dashboard|api|service|system|endpoint|report)s?\b", re.I)
+
+
+def _empty_result_problem(case_id: int, sent: str) -> str | None:
+    """A sentence that reports zeros or an empty answer from the service as a finding, when every empty answer recorded on
+    the case was for days or portfolios without any records (the tool said so). A zero on a day that has data, or a
+    sentence that says there is no data, is left alone: a real zero can be a real fault."""
+    gaps = [json.loads(f["key"]) for f in findings.current(case_id) if f["kind"] == "no_data"]
+    if not gaps or not _ZERO_SEEN.search(sent) or _SAYS_NO_DATA.search(sent) or not _SERVICE.search(sent):
+        return None
+    days, portfolios = verification.data_coverage()
+    known = {p.upper() for p in portfolios}
+    gap_days = {str(v) for g in gaps for v in g.values() if re.fullmatch(r"\d{4}-\d\d-\d\d", str(v)) and v not in days}
+    gap_portfolios = {str(g["portfolio"]).upper() for g in gaps if g.get("portfolio") and str(g["portfolio"]).upper() not in known}
+    named_days, named_codes = evidence.dates_in(sent), {c.upper() for c in evidence.codes_in(sent)}
+    named_codes |= {p for p in gap_portfolios if re.search(rf"\b{re.escape(p)}\b", sent, re.I)}   # "the auto portfolio" names it too
+
+    def fits(scope_days: set, scope_codes: set) -> bool:
+        """The sentence can be about this scope: what it names matches, and what it leaves out could be anything."""
+        return (not named_days or not scope_days or bool(named_days & scope_days)) \
+            and (not named_codes or not scope_codes or bool(named_codes & scope_codes))
+
+    def split(values) -> tuple[set, set]:
+        vals = {str(v) for v in values}
+        on = {v for v in vals if re.fullmatch(r"\d{4}-\d\d-\d\d", v)}
+        return on, {v.upper() for v in vals - on}
+
+    if not named_days - set(days) and not named_codes & gap_portfolios \
+            and not any(fits(split(g.values())[0], {str(g["portfolio"]).upper()} if g.get("portfolio") else set()) for g in gaps):
+        return None   # about a day and portfolio with data that no empty answer was for: a real zero may be a real fault
+    for o in evidence.of_case(case_id):
+        on, codes = split(o.scope)
+        if o.value == 0 and o.source in evidence.LIVE and on and on <= set(days) and not codes & gap_portfolios and fits(on, codes):
+            return None   # a zero was also seen for what the sentence is about, where there is data
+    asked = sorted(gap_days) + [f"portfolio {p}" for p in sorted(gap_portfolios)]
+    return (f"the empty answers on this case were for {', '.join(asked) or 'requests'}, which have no records at all (the data covers "
+            f"{days[0]} to {days[-1]}, portfolios {', '.join(portfolios)}): that shows missing data, not a fault")
 
 
 # ------------------------------------------------------------------ amounts: said only when something recorded shows them

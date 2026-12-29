@@ -324,7 +324,8 @@ def current(observations: list[Observation]) -> list[Observation]:
 
 # ------------------------------------------------------------------ a claimed amount
 
-_TRUTH = re.compile(r"\b(?:correct\w*|accurate\w*|right|true|actual|real|verified|confirmed|certified|official|definitive|guaranteed)\b", re.I)
+# "after the correction is deployed" names the repair; it does not call an amount correct (a live run lost a true figure that way)
+_TRUTH = re.compile(r"\b(?:correct(?!ions?\b)\w*|accurate\w*|right|true|actual|real|verified|confirmed|certified|official|definitive|guaranteed)\b", re.I)
 _TOTAL = re.compile(r"\btotals?\b", re.I)
 
 

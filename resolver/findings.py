@@ -69,8 +69,10 @@ def store(case_id: int, kind: str, key: str, text: str) -> None:
     db.execute("INSERT INTO findings (case_id, kind, key, text, snapshot_hash, created_at) VALUES (?,?,?,?,?,?) "
                "ON CONFLICT(case_id, kind, key) DO UPDATE SET text=excluded.text, snapshot_hash=excluded.snapshot_hash, "
                "created_at=excluded.created_at", (case_id, kind, key[:400], text, verification.snapshot_hash(), db.now()))
-    db.execute("DELETE FROM findings WHERE case_id=? AND kind != 'comparison' AND id NOT IN (SELECT id FROM findings WHERE "
-               "case_id=? AND kind != 'comparison' ORDER BY id DESC LIMIT ?)", (case_id, case_id, MAX_PER_CASE))
+    # The whole-period comparison and the "no data for this day" notes are kept: the reply check relies on them.
+    db.execute("DELETE FROM findings WHERE case_id=? AND kind NOT IN ('comparison', 'no_data') AND id NOT IN (SELECT id FROM "
+               "findings WHERE case_id=? AND kind NOT IN ('comparison', 'no_data') ORDER BY id DESC LIMIT ?)",
+               (case_id, case_id, MAX_PER_CASE))
 
 
 def has(case_id: int, kind: str, key: str) -> bool:

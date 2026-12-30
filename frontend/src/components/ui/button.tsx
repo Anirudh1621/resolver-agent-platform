@@ -5,7 +5,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-[13px] font-medium " +
+  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium " +
     "transition-[background,color,border-color,box-shadow,transform] duration-150 select-none " +
     "disabled:opacity-50 disabled:pointer-events-none active:translate-y-px [&_svg]:size-[15px] [&_svg]:shrink-0",
   {
@@ -20,9 +20,9 @@ const buttonVariants = cva(
         success: "bg-success text-success-fg shadow-soft hover:brightness-110",
       },
       size: {
-        sm: "h-7 px-2.5 text-[12.5px]",
+        sm: "h-7 px-2.5 text-sm",
         md: "h-8 px-3",
-        lg: "h-9 px-4 text-[14px]",
+        lg: "h-9 px-4 text-base",
         icon: "size-8",
         "icon-sm": "size-7",
       },

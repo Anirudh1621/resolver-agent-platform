@@ -537,6 +537,16 @@ The existing path and case checks run on every call. Search uses the same column
   (`PASSWORD_RESET_LOG_LINKS`), never on in public mode, where the host's log is not the person's.
 - **Not added:** Google sign-in (needs an OAuth client per installation) and reset emails (need an email service).
 
+### D80. The demo administrator gives up installation-wide controls once accounts exist
+- **Decision:** the model, fault injection, the follow-up sweep and the sample-service reset change what every user of
+  an installation gets. A demo persona is picked without a password, so while at least one registered account exists
+  the server refuses these to every demo persona (`auth.PLATFORM_PERMS`), for direct API requests as well as in the UI,
+  and records the refusal. A registered administrator keeps them.
+- **Why not a warning:** a warning does not stop a passwordless visitor from switching the model or breaking every
+  registered person's agent turns.
+- **Unchanged:** without accounts the demo administrator keeps every control, so a local demo still works on its own;
+  `/api/me` lists the withheld permissions (`locked_permissions`) so the UI can say why a control is missing.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.

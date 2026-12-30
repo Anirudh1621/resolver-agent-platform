@@ -18,7 +18,7 @@ export function ConfirmDecisions({ detail }: { detail: CaseDetail }) {
   });
   if (!mine.length) return null;
   return (
-    <div className="mx-4 mb-2 max-h-[40vh] space-y-2.5 overflow-y-auto rounded-lg border border-warning/40 bg-warning/[0.06] px-3 py-2.5 text-[12.5px] md:mx-6" role="region" aria-label="Decisions to confirm" tabIndex={0}>
+    <div className="mx-4 mb-2 max-h-[40vh] space-y-2.5 overflow-y-auto rounded-lg border border-warning/40 bg-warning/[0.06] px-3 py-2.5 text-sm md:mx-6" role="region" aria-label="Decisions to confirm" tabIndex={0}>
       <p className="font-medium text-fg">Did Resolver understand you correctly?</p>
       {mine.map((d) => {
         const busy = answer.isPending && answer.variables.id === d.id;

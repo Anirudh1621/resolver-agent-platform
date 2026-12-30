@@ -248,4 +248,10 @@ from resolver import duplicates  # noqa: E402
 if [r["standing"] for r in duplicates.answers(c12.case_id).values()] != ["pending"]:
     raise SystemExit("seed.py: a difference that nobody described must wait for a confirmation")
 
+# 13. A registered administrator, so accounts and demo personas coexist as on a real installation (synthetic details) ----
+from resolver import accounts  # noqa: E402
+
+accounts.register("Mira Shah", "ops.admin@example.test", "e2e-admin-password", title="Platform owner")
+accounts.make_admin("ops.admin@example.test")
+
 print(f"seeded {db.q1('SELECT COUNT(*) AS n FROM cases')['n']} cases into {data_dir}")

@@ -61,7 +61,8 @@ def users(request: Request, x_user_id: str | None = Header(default=None)):
 def me(user=User):
     from resolver import accounts
     extra = accounts.profile(user) if user.get("kind") == "account" else {}
-    return {**auth.public_user(user), **extra, "permissions": sorted(auth.ROLE_PERMISSIONS.get(user["role"], []))}
+    return {**auth.public_user(user), **extra, "permissions": sorted(auth.ROLE_PERMISSIONS.get(user["role"], [])),
+            "locked_permissions": auth.locked_permissions(user)}
 
 
 def _summary(text: str, limit: int = 260) -> str:

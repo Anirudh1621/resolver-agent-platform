@@ -33,8 +33,8 @@ function Lifecycle({ detail }: { detail: CaseDetail }) {
   return (
     <div className="rounded-lg border border-border bg-surface-2/40 p-3">
       <div className="flex items-center justify-between">
-        <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">Lifecycle</span>
-        <span className="text-[12px] text-fg-muted">{STATUS_LABEL[detail.case.status] ?? humanize(detail.case.status)}</span>
+        <span className="text-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">Lifecycle</span>
+        <span className="text-xs text-fg-muted">{STATUS_LABEL[detail.case.status] ?? humanize(detail.case.status)}</span>
       </div>
       <ol className="mt-3 flex items-center">
         {STAGES.map((s, i) => {
@@ -43,7 +43,7 @@ function Lifecycle({ detail }: { detail: CaseDetail }) {
           return (
             <li key={s.key} className="flex flex-1 items-center last:flex-none">
               <Tooltip content={{ intake: "Intake: understand the request", investigate: "Diagnose: gather evidence", act: "Act: fix the code or write the PRD", review: "Review: human approval", validate: "Validate: check the live service, then the requester confirms", resolved: "Resolved" }[s.key]}>
-                <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold transition-colors",
+                <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold transition-colors",
                   isCurrent ? "border-accent bg-accent text-accent-fg" : reached ? "border-success/40 bg-success/15 text-success" : "border-border bg-surface text-fg-subtle")}>
                   {reached && !isCurrent ? <Check className="size-3" /> : i + 1}
                 </span>
@@ -53,11 +53,11 @@ function Lifecycle({ detail }: { detail: CaseDetail }) {
           );
         })}
       </ol>
-      <div className="mt-1.5 flex justify-between text-[10.5px] text-fg-subtle">
+      <div className="mt-1.5 flex justify-between text-2xs text-fg-subtle">
         {STAGES.map((s) => <span key={s.key} className="w-12 truncate text-center first:text-left last:text-right">{s.label}</span>)}
       </div>
       {escalated && (
-        <p className="mt-2.5 flex items-center gap-1.5 rounded-md bg-danger/10 px-2.5 py-1.5 text-[12px] text-danger">
+        <p className="mt-2.5 flex items-center gap-1.5 rounded-md bg-danger/10 px-2.5 py-1.5 text-xs text-danger">
           <TriangleAlert className="size-3.5" /> Escalated to engineering with the full investigation; production unchanged.
         </p>
       )}
@@ -79,16 +79,16 @@ function ToolCall({ a }: { a: AuditEntry }) {
         className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-surface-2">
         <ChevronRight className={cn("size-3.5 shrink-0 text-fg-subtle transition-transform", open && "rotate-90")} />
         {a.ok ? <CheckCircle2 className="size-3.5 shrink-0 text-success" /> : <XCircle className="size-3.5 shrink-0 text-danger" />}
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{name}</span>
         {loop && <Badge tone="warning">loop blocked</Badge>}
         {a.details.risk && a.details.risk !== "read" && <Badge tone={a.details.risk === "external_write" ? "warning" : "neutral"}>{String(a.details.risk).replace("_", " ")}</Badge>}
-        <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-fg-subtle">{ms(a.latency_ms)}</span>
+        <span className="w-14 shrink-0 text-right text-2xs tabular-nums text-fg-subtle">{ms(a.latency_ms)}</span>
       </button>
       {open && (
         <div className="space-y-2 border-t border-border p-2.5">
           <CodeBlock code={JSON.stringify(args ?? {}, null, 2)} language="json" title="input" maxHeight={240} />
           {result && <CodeBlock code={result} title={a.ok ? "output" : "error returned to the model"} maxHeight={280} wrap />}
-          <p className="text-[11px] text-fg-subtle">{absoluteTime(a.ts)} · results above 1,500 characters are stored truncated</p>
+          <p className="text-2xs text-fg-subtle">{absoluteTime(a.ts)} · results above 1,500 characters are stored truncated</p>
         </div>
       )}
     </li>
@@ -107,11 +107,11 @@ function TurnCard({ turn, events, defaultOpen }: { turn: Turn; events: AuditEntr
         <button onClick={() => setOpen(!open)} aria-expanded={open} className="w-full px-3 py-2.5 text-left hover:bg-surface-2/60">
           <div className="flex items-center gap-2">
             <Cpu className="size-3.5 text-accent" />
-            <span className="text-[13px] font-medium text-fg">{turn.turn_id === "demo-seed" ? "Example setup script (no model)" : "Agent turn"}</span>
-            <span className="text-[12px] text-fg-subtle">· {TRIGGER_LABEL[turn.trigger ?? ""] ?? humanize(turn.trigger)}</span>
+            <span className="text-sm font-medium text-fg">{turn.turn_id === "demo-seed" ? "Example setup script (no model)" : "Agent turn"}</span>
+            <span className="text-xs text-fg-subtle">· {TRIGGER_LABEL[turn.trigger ?? ""] ?? humanize(turn.trigger)}</span>
             {turn.turn_id !== "demo-seed" && <Badge tone={TURN_TONE[turn.status]} dot className="ml-auto">{humanize(turn.status)}</Badge>}
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-subtle">
             <span className="flex items-center gap-1"><Clock3 className="size-3" />{clockTime(turn.started_at)}</span>
             <span className="flex items-center gap-1"><Timer className="size-3" />{duration(turn.duration_s)}</span>
             <span className="flex items-center gap-1"><Wrench className="size-3" />{plural(turn.tool_calls, "tool")}{turn.tool_errors ? ` · ${plural(turn.tool_errors, "error")}` : ""}</span>
@@ -126,7 +126,7 @@ function TurnCard({ turn, events, defaultOpen }: { turn: Turn; events: AuditEntr
               {turn.tools.map((t, i) => (
                 <span key={t} className="flex items-center gap-1">
                   {i > 0 && <ChevronRight className="size-3 text-fg-subtle/60" />}
-                  <span className="rounded border border-border bg-surface-2 px-1.5 py-px font-mono text-[10.5px] text-fg-muted">{t}</span>
+                  <span className="rounded border border-border bg-surface-2 px-1.5 py-px font-mono text-2xs text-fg-muted">{t}</span>
                 </span>
               ))}
             </div>
@@ -135,9 +135,9 @@ function TurnCard({ turn, events, defaultOpen }: { turn: Turn; events: AuditEntr
         {open && (
           <div className="space-y-2 border-t border-border p-2.5">
             {tools.length ? <ul className="space-y-1">{tools.map((a) => <ToolCall key={a.id} a={a} />)}</ul>
-              : <p className="px-1 text-[12px] text-fg-subtle">No tool calls in this turn (reply only).</p>}
+              : <p className="px-1 text-xs text-fg-subtle">No tool calls in this turn (reply only).</p>}
             {other.map((e) => (
-              <p key={e.id} className="flex items-center gap-1.5 px-1 text-[12px] text-fg-muted">
+              <p key={e.id} className="flex items-center gap-1.5 px-1 text-xs text-fg-muted">
                 <CircleDot className={cn("size-3", e.ok ? "text-accent" : "text-danger")} />{e.action}
                 {e.details.to ? ` → ${e.details.to}` : ""}{e.details.error ? `: ${String(e.details.error).slice(0, 160)}` : ""}
               </p>
@@ -156,12 +156,12 @@ function HumanEvent({ a }: { a: AuditEntry }) {
   return (
     <div className="relative pl-6">
       <span className={cn("absolute left-[5px] top-2 size-2.5 rounded-full border-2 border-surface", a.ok ? "bg-warning" : "bg-danger")} />
-      <div className="flex items-start gap-2 rounded-md px-2 py-1.5 text-[12.5px]">
+      <div className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm">
         <UserRound className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
         <span className="min-w-0 flex-1 text-fg-muted">
           <b className="font-medium text-fg">{a.actor_type === "user" ? userName(a.actor_id) : a.actor_id === "example-setup" ? "Example setup" : "System"}</b> · {a.action} {summary}
         </span>
-        <span className="shrink-0 text-[11px] text-fg-subtle">{relativeTime(a.ts)}</span>
+        <span className="shrink-0 text-2xs text-fg-subtle">{relativeTime(a.ts)}</span>
       </div>
     </div>
   );
@@ -193,7 +193,7 @@ export function ActivityTab({ detail }: { detail: CaseDetail }) {
         <Segmented value={filter} onChange={setFilter} options={[
           { value: "all", label: "All" }, { value: "agent", label: "Agent" }, { value: "human", label: "Human" }, { value: "errors", label: "Errors" },
         ]} />
-        <span className="text-[11.5px] text-fg-subtle">{detail.turns.length} turns · newest first</span>
+        <span className="text-xs text-fg-subtle">{detail.turns.length} turns · newest first</span>
       </div>
       {!items.length ? (
         <EmptyState icon={<Cpu />} title="Nothing here yet" description="Every agent turn, tool call and human action is recorded in the audit log and shown here." />
@@ -204,7 +204,7 @@ export function ActivityTab({ detail }: { detail: CaseDetail }) {
             : <HumanEvent key={`e${it.event.id}`} a={it.event} />)}
         </div>
       )}
-      <p className="text-[11.5px] text-fg-subtle">
+      <p className="text-xs text-fg-subtle">
         Shows recorded actions and evidence: tool inputs, outputs, timings and token usage. The model's private reasoning is not stored.
       </p>
     </div>

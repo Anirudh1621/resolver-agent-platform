@@ -155,3 +155,6 @@ export function greeting(date = new Date()) {
   const h = date.getHours();
   return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
+
+/** Appended to empty-state help on the public demo, where the agent never runs. */
+export const AGENT_OFF_NOTE = " The AI agent is switched off on this public demo, so nothing new is produced here.";

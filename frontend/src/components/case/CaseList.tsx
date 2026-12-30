@@ -91,22 +91,22 @@ export function CaseList({ cases, loading, activeId }: { cases: CaseSummary[]; l
         )}
         {visible.map((c) => (
           <NavLink key={c.id} to={`/cases/${c.id}`} role="listitem"
-            className={cn("mb-0.5 block rounded-md border border-transparent px-2.5 py-2 transition-colors",
+            className={cn("mb-0.5 block rounded-md border border-transparent px-2.5 py-2.5 transition-colors",
               c.id === activeId ? "border-border bg-surface shadow-soft" : "hover:bg-surface-2")}>
-            <div className="flex items-center gap-2">
-              <PriorityIcon priority={c.priority} />
-              <span className="font-mono text-[11.5px] text-fg-subtle">#{c.id}</span>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">{c.title}</span>
+            <div className="flex items-start gap-2">
+              <PriorityIcon priority={c.priority} className="mt-[5px] shrink-0" />
+              <span className="mt-px shrink-0 font-mono text-xs text-fg-subtle">#{c.id}</span>
+              <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-5 text-fg" title={c.title}>{c.title}</span>
               {c.busy ? <Tooltip content="Agent is working"><Radio className="size-3.5 shrink-0 animate-pulse text-accent" /></Tooltip>
                 : c.has_error || c.needs_human ? <Tooltip content={c.has_error ? "Last agent turn failed" : "Needs a human look"}>
                   <TriangleAlert className="size-3.5 shrink-0 text-danger" /></Tooltip> : null}
             </div>
-            <div className="mt-1.5 flex min-w-0 items-center gap-1.5 overflow-hidden pl-[22px]">
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 pl-[22px]">
               <StatusBadge status={c.status} />
-              <CategoryBadge category={c.category} className="min-w-0" />
+              <CategoryBadge category={c.category} />
             </div>
-            <div className="mt-1 flex items-center gap-2 pl-[22px] text-[11.5px] text-fg-subtle">
-              <span className="min-w-0 flex-1 truncate">{userName(c.requester_id)} · {c.message_count} messages</span>
+            <div className="mt-1 flex items-center gap-2 pl-[22px] text-xs text-fg-subtle">
+              <span className="min-w-0 flex-1 truncate">{userName(c.requester_id)} · {c.message_count} {c.message_count === 1 ? "message" : "messages"}</span>
               <span className="shrink-0">{relativeTime(c.updated_at)}</span>
             </div>
           </NavLink>

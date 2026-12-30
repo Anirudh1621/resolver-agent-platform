@@ -21,18 +21,18 @@ function FileBlock({ file, defaultOpen }: { file: FileDiffData; defaultOpen: boo
         className="flex h-9 w-full items-center gap-2 border-b border-border bg-surface-2/60 px-3 text-left hover:bg-surface-2">
         <ChevronDown className={cn("size-3.5 text-fg-subtle transition-transform", !open && "-rotate-90")} />
         <FileDiff className="size-3.5 text-fg-subtle" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg">{file.path}</span>
-        <span className="font-mono text-[11.5px] text-success">+{file.added}</span>
-        <span className="font-mono text-[11.5px] text-danger">-{file.removed}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{file.path}</span>
+        <span className="font-mono text-xs text-success">+{file.added}</span>
+        <span className="font-mono text-xs text-danger">-{file.removed}</span>
       </button>
       {open && (
         <div className="max-h-[480px] overflow-auto" tabIndex={0} role="region" aria-label={`Diff of ${file.path}`}>
-          <table className="w-full border-collapse font-mono text-[12px] leading-[1.55]">
+          <table className="w-full border-collapse font-mono text-xs leading-[1.55]">
             <tbody>
               {file.lines.map((l, i) => (
                 <tr key={i} className={rowTone[l.kind]}>
                   {l.kind === "hunk" || l.kind === "note" ? (
-                    <td colSpan={4} className="px-3 py-1 text-[11.5px]">{l.text}</td>
+                    <td colSpan={4} className="px-3 py-1 text-xs">{l.text}</td>
                   ) : (
                     <>
                       <td className="w-10 select-none border-r border-border/60 pr-2 text-right align-top text-fg-subtle/70">{l.oldNo ?? ""}</td>
@@ -58,12 +58,12 @@ function FileBlock({ file, defaultOpen }: { file: FileDiffData; defaultOpen: boo
 
 export function DiffViewer({ diff, className }: { diff: string; className?: string }) {
   const files = useMemo(() => parseUnifiedDiff(diff || ""), [diff]);
-  if (!files.length) return <p className="text-[12.5px] text-fg-subtle">No changes recorded.</p>;
+  if (!files.length) return <p className="text-sm text-fg-subtle">No changes recorded.</p>;
   const added = files.reduce((a, f) => a + f.added, 0);
   const removed = files.reduce((a, f) => a + f.removed, 0);
   return (
     <div className={cn("space-y-2", className)}>
-      <div className="flex items-center justify-between text-[12px] text-fg-subtle">
+      <div className="flex items-center justify-between text-xs text-fg-subtle">
         <span>
           {files.length} file{files.length > 1 ? "s" : ""} changed ·{" "}
           <span className="text-success">+{added}</span> <span className="text-danger">-{removed}</span>

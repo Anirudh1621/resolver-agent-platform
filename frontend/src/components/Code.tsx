@@ -45,7 +45,7 @@ export function CopyButton({ text, className, label = "Copy" }: { text: string; 
     <button
       type="button"
       aria-label={label}
-      className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] text-fg-subtle transition-colors hover:bg-surface-3 hover:text-fg", className)}
+      className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-subtle transition-colors hover:bg-surface-3 hover:text-fg", className)}
       onClick={() => {
         navigator.clipboard.writeText(text).then(() => {
           setDone(true);
@@ -65,13 +65,13 @@ export function CodeBlock({ code, language, title, className, maxHeight = 420, w
   return (
     <div className={cn("group overflow-hidden rounded-lg border border-border bg-bg-subtle", className)}>
       <div className="flex h-8 items-center justify-between border-b border-border bg-surface-2/60 pl-3 pr-1">
-        <span className="flex items-center gap-1.5 truncate font-mono text-[11.5px] text-fg-subtle">
+        <span className="flex items-center gap-1.5 truncate font-mono text-xs text-fg-subtle">
           <FileCode2 className="size-3.5" />
           {title || language || "text"}
         </span>
         <CopyButton text={code} />
       </div>
-      <pre className={cn("overflow-auto p-3 font-mono text-[12.5px] leading-[1.6]", wrap ? "whitespace-pre-wrap break-words" : "")} style={{ maxHeight }}>
+      <pre className={cn("overflow-auto p-3 font-mono text-sm leading-[1.6]", wrap ? "whitespace-pre-wrap break-words" : "")} style={{ maxHeight }}>
         <code className="hljs" dangerouslySetInnerHTML={{ __html: html }} />
       </pre>
     </div>

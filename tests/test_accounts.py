@@ -372,3 +372,58 @@ def test_the_agent_on_a_demo_case_never_learns_about_registered_people(new_case)
     assert "Asha" in render_case_file(private)                              # on her own case the agent knows who she is
     assert not access.case_filter_for_case(demo_case)(db.get_case(private))
     assert not access.knowledge_filter_for_case(demo_case)(db.q1("SELECT * FROM knowledge WHERE id='res-pune'"))
+
+
+# ------------------------------------------------------------------ installation-wide controls
+
+ADMIN = {"X-User-Id": "admin"}
+PLATFORM_WRITES = [("post", "/api/admin/faults", {"name": "llm_down", "enabled": True}),
+                   ("post", "/api/admin/model", {"model": "another-model"}),
+                   ("post", "/api/admin/run-followups", None),
+                   ("post", "/api/admin/reset-sandbox", None)]
+
+
+def _fault_on(name="llm_down"):
+    return bool((db.q1("SELECT enabled FROM faults WHERE name=?", (name,)) or {"enabled": 0})["enabled"])
+
+
+def test_without_registered_accounts_the_demo_administrator_keeps_every_demo_control():
+    with TestClient(app) as c:
+        assert c.get("/api/me", headers=ADMIN).json()["locked_permissions"] == []
+        assert c.get("/api/admin/faults", headers=ADMIN).status_code == 200
+        assert c.post("/api/admin/faults", json={"name": "llm_down", "enabled": True}, headers=ADMIN).status_code == 200
+        assert c.post("/api/admin/faults", json={"name": "llm_down", "enabled": False}, headers=ADMIN).status_code == 200
+        assert c.post("/api/admin/run-followups", headers=ADMIN).status_code == 200
+
+
+def test_once_accounts_exist_the_demo_administrator_cannot_change_the_installation_even_by_direct_request():
+    with TestClient(app) as asha, TestClient(app) as guest:
+        register(asha)
+        assert set(guest.get("/api/me", headers=ADMIN).json()["locked_permissions"]) == {
+            "faults.manage", "followups.run", "sandbox.reset", "settings.manage"}
+        model = config.settings.llm_model
+        for method, path, body in PLATFORM_WRITES:
+            r = getattr(guest, method)(path, json=body, headers=ADMIN) if body else getattr(guest, method)(path, headers=ADMIN)
+            assert r.status_code == 403 and "registered administrator" in r.json()["detail"], path
+        for path in ("/api/admin/faults", "/api/admin/models"):
+            assert guest.get(path, headers=ADMIN).status_code == 403, path
+        assert not _fault_on() and config.settings.llm_model == model
+        denied = db.q("SELECT details FROM audit_log WHERE action='rbac.denied' AND actor_id='admin'")
+        assert len(denied) >= len(PLATFORM_WRITES) and all(d["details"]["persona_locked"] for d in denied)
+        # the rest of the demo administrator's role is unchanged, and other personas get the usual answer
+        assert guest.get("/api/admin/system", headers=ADMIN).status_code == 200
+        r = guest.post("/api/admin/faults", json={"name": "llm_down", "enabled": True}, headers={"X-User-Id": "priya"})
+        assert r.status_code == 403 and "lacks permission" in r.json()["detail"]
+
+
+def test_a_registered_administrator_keeps_the_installation_wide_controls():
+    with TestClient(app) as boss:
+        register(boss, email="boss@example.com", name="Mira Shah")
+        accounts.make_admin("boss@example.com")
+        assert boss.get("/api/me").json()["locked_permissions"] == []
+        assert boss.get("/api/admin/faults").status_code == 200
+        assert boss.post("/api/admin/faults", json={"name": "llm_down", "enabled": True}, headers=APP).status_code == 200
+        assert _fault_on()
+        assert boss.post("/api/admin/faults", json={"name": "llm_down", "enabled": False}, headers=APP).status_code == 200
+        assert boss.post("/api/admin/run-followups", headers=APP).status_code == 200
+        assert boss.post("/api/admin/reset-sandbox", headers=APP).status_code == 200

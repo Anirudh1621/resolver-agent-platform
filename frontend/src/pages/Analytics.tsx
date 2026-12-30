@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DropdownMenu, DropdownMenuContent, DropdownMenuI
 import { Badge, Card, CardHeader, EmptyState, Meter, Skeleton, Stat } from "@/components/ui/primitives";
 import { api, downloadText } from "@/lib/api";
 import { CATEGORY_LABEL, compact, minutes, ms, pct, plural, usd } from "@/lib/format";
-import { useDocumentTitle } from "@/lib/hooks";
+import { useDocumentTitle, usePublicMode } from "@/lib/hooks";
 import type { Analytics as AnalyticsData, EvalResults } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { bucketLabel } from "./Overview";
@@ -68,15 +68,15 @@ function Evaluations({ data }: { data?: EvalResults }) {
               ["Classification accuracy", pct(s.classification_accuracy), `${s.classification_correct} of ${s.classification_graded} graded scenario runs`],
             ].map(([k, v, hint]) => (
               <div key={String(k)} className="bg-surface px-4 py-3">
-                <p className="text-[11.5px] text-fg-subtle">{k}</p>
-                <p className="mt-0.5 text-[18px] font-semibold tabular-nums">{v}</p>
-                {hint && <p className="mt-0.5 truncate text-[11.5px] text-fg-subtle">{hint}</p>}
+                <p className="text-xs text-fg-subtle">{k}</p>
+                <p className="mt-0.5 text-lg font-semibold tabular-nums">{v}</p>
+                {hint && <p className="mt-0.5 truncate text-xs text-fg-subtle">{hint}</p>}
               </div>
             ))}
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-[12.5px]">
-              <thead className="text-left text-[11px] uppercase tracking-[0.05em] text-fg-subtle">
+            <table className="w-full text-sm">
+              <thead className="text-left text-2xs uppercase tracking-[0.05em] text-fg-subtle">
                 <tr className="border-b border-border">
                   <th className="px-4 py-2 font-medium">Run</th><th className="px-2 py-2 font-medium">Model</th>
                   <th className="px-2 py-2 font-medium">Scenarios</th><th className="px-2 py-2 font-medium">Result</th><th className="px-4 py-2" />
@@ -86,7 +86,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
                 {data.runs.map((r) => (
                   <Fragment key={r.name}>
                     <tr className="cursor-pointer border-b border-border/70 hover:bg-surface-2/60" onClick={() => setOpen(open === r.name ? null : r.name)}>
-                      <td className="px-4 py-2 font-mono text-[12px]">
+                      <td className="px-4 py-2 font-mono text-xs">
                         <span className="flex items-center gap-1.5"><ChevronRight className={cn("size-3.5 text-fg-subtle transition-transform", open === r.name && "rotate-90")} />{r.name}</span>
                       </td>
                       <td className="px-2 py-2 text-fg-muted">{r.model ?? "-"}</td>
@@ -101,7 +101,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
                     {open === r.name && (
                       <tr className="border-b border-border/70 bg-bg-subtle">
                         <td colSpan={5} className="px-4 py-3">
-                          <table className="w-full text-[12px]">
+                          <table className="w-full text-xs">
                             <thead className="text-left text-fg-subtle"><tr>
                               <th className="py-1 pr-2 font-medium">Scenario</th><th className="py-1 pr-2 font-medium">Result</th><th className="py-1 pr-2 font-medium">Checks</th>
                               <th className="py-1 pr-2 font-medium">Category</th><th className="py-1 pr-2 font-medium">Final status</th>
@@ -125,7 +125,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
                             </tbody>
                           </table>
                           {!!r.failed_checks.length && (
-                            <ul className="mt-2 space-y-0.5 text-[12px] text-danger">{r.failed_checks.map((f) => <li key={f}>✗ {f}</li>)}</ul>
+                            <ul className="mt-2 space-y-0.5 text-xs text-danger">{r.failed_checks.map((f) => <li key={f}>✗ {f}</li>)}</ul>
                           )}
                         </td>
                       </tr>
@@ -135,7 +135,7 @@ function Evaluations({ data }: { data?: EvalResults }) {
               </tbody>
             </table>
           </div>
-          <p className="px-4 py-3 text-[11.5px] text-fg-subtle">Free-tier model runs. Each run reflects the code at the time it was recorded, so early development runs predate later fixes. Failures are kept on purpose: several of them led to fixes listed in the decision log.</p>
+          <p className="px-4 py-3 text-xs text-fg-subtle">Free-tier model runs. Each run reflects the code at the time it was recorded, so early development runs predate later fixes. Failures are kept on purpose: several of them led to fixes listed in the decision log.</p>
         </>
       )}
       <EvalReportDialog name={report} onClose={() => setReport(null)} />
@@ -147,15 +147,15 @@ function ToolsTable({ tools }: { tools: AnalyticsData["tools"] }) {
   const max = Math.max(1, ...tools.map((t) => t.calls));
   return (
     <div className="max-h-[360px] overflow-y-auto" tabIndex={0} role="region" aria-label="Tool usage table">
-      <table className="w-full text-[12.5px]">
-        <thead className="sticky top-0 bg-surface text-left text-[11px] uppercase tracking-[0.05em] text-fg-subtle">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 bg-surface text-left text-2xs uppercase tracking-[0.05em] text-fg-subtle">
           <tr className="border-b border-border"><th className="px-4 py-2 font-medium">Tool</th><th className="px-2 py-2 font-medium">Calls</th>
             <th className="px-2 py-2 text-right font-medium">Errors</th><th className="px-2 py-2 text-right font-medium">Avg</th><th className="px-4 py-2 text-right font-medium">p95</th></tr>
         </thead>
         <tbody>
           {tools.map((t) => (
             <tr key={t.name} className="border-b border-border/60">
-              <td className="px-4 py-1.5 font-mono text-[12px]">{t.name}</td>
+              <td className="px-4 py-1.5 font-mono text-xs">{t.name}</td>
               <td className="w-[34%] px-2 py-1.5">
                 <div className="flex items-center gap-2"><Meter value={t.calls / max} className="flex-1" /><span className="w-7 text-right tabular-nums">{t.calls}</span></div>
               </td>
@@ -168,6 +168,13 @@ function ToolsTable({ tools }: { tools: AnalyticsData["tools"] }) {
       </table>
     </div>
   );
+}
+
+/** A trend needs two periods; with one, say what was recorded instead of drawing a lone bar. */
+function NoTrend({ bucket, what }: { bucket: string; what?: string }) {
+  const publicMode = usePublicMode();
+  return <EmptyState icon={<Gauge />} title={what ? "Not enough history for a trend" : "No activity yet"}
+    description={what ? `So far, all in one ${bucket}: ${what}. The chart appears once there are two.` : publicMode ? "The AI agent is switched off on this public demo, so no new activity is recorded." : "This fills in as cases are raised and the agent works on them."} />;
 }
 
 export default function Analytics() {
@@ -204,8 +211,8 @@ export default function Analytics() {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1280px] space-y-5 px-4 py-6 md:px-6">
           <div>
-            <h1 className="text-[20px] font-semibold tracking-[-0.02em]">Agent performance</h1>
-            <p className="mt-1 text-[13px] text-fg-muted">Computed live from the audit log and model-call records of the cases you can see. Nothing here is sampled or estimated except cost.</p>
+            <h1 className="text-xl font-semibold tracking-[-0.02em]">Agent performance</h1>
+            <p className="mt-1 text-sm text-fg-muted">Computed live from the audit log and model-call records of the cases you can see. Nothing here is sampled or estimated except cost.</p>
           </div>
 
           {!d ? (
@@ -224,7 +231,8 @@ export default function Analytics() {
                 <Stat label="Model calls" value={compact(d.llm.calls)} icon={<Cpu />} hint={`${d.llm.failed} failed · ${compact(d.turns.count)} turns`} />
                 <Stat label="Tokens" value={compact(d.llm.prompt_tokens + d.llm.completion_tokens)} icon={<Coins />}
                   hint={`${compact(d.llm.prompt_tokens)} in / ${compact(d.llm.completion_tokens)} out · ${usd(d.llm.cost_usd)}`} />
-                <Stat label="Model latency p50 / p95" value={`${ms(d.llm.latency_ms_p50)}`} icon={<Gauge />} hint={`p95 ${ms(d.llm.latency_ms_p95)} · avg ${ms(d.llm.latency_ms_avg)}`} />
+                <Stat label="Model latency p50 / p95" value={d.llm.calls ? ms(d.llm.latency_ms_p50) : "–"} icon={<Gauge />}
+                  hint={d.llm.calls ? `p95 ${ms(d.llm.latency_ms_p95)} · avg ${ms(d.llm.latency_ms_avg)}` : "no model calls recorded yet"} />
                 <Stat label="Avg steps per turn" value={d.turns.avg_steps.toFixed(1)} icon={<Wrench />}
                   hint={`${d.turns.budget_exhausted} hit the step budget`} />
               </div>
@@ -234,9 +242,11 @@ export default function Analytics() {
                   <CardHeader title="Case flow" description={`Per ${d.bucket}`} actions={<Legend items={[
                     { label: "Created", color: CHART_COLORS[0] }, { label: "Resolved", color: "var(--success)" }, { label: "Escalated", color: "var(--danger)" }]} />} />
                   <div className="px-2 pb-3">
-                    <TrendChart data={d.series} xFormat={(t) => bucketLabel(t, d.bucket)} height={230} series={[
-                      { key: "created", name: "Created", color: CHART_COLORS[0] }, { key: "resolved", name: "Resolved", color: "var(--success)" },
-                      { key: "escalated", name: "Escalated", color: "var(--danger)" }]} />
+                    {d.series.length > 1 ? (
+                      <TrendChart data={d.series} xFormat={(t) => bucketLabel(t, d.bucket)} height={230} series={[
+                        { key: "created", name: "Created", color: CHART_COLORS[0] }, { key: "resolved", name: "Resolved", color: "var(--success)" },
+                        { key: "escalated", name: "Escalated", color: "var(--danger)" }]} />
+                    ) : <NoTrend bucket={d.bucket} what={d.series[0] && `${d.series[0].created} created, ${d.series[0].resolved} resolved, ${d.series[0].escalated} escalated`} />}
                   </div>
                 </Card>
                 <Card>
@@ -244,9 +254,11 @@ export default function Analytics() {
                     ? `${pct(d.classification.accuracy)} accurate on ${d.classification.labelled} human-labelled cases`
                     : `${d.classification.reclassifications} reclassifications · ${d.classification.human_corrections} human corrections`} />
                   <div className="px-4 pb-4">
+                    {!Object.keys(d.classification.by_category).length ? <EmptyState icon={<Gauge />} title="Nothing classified yet" description="The agent classifies each request on its first turn." /> : <>
                     <Donut height={170} data={Object.entries(d.classification.by_category).map(([k, v]) => ({ name: CATEGORY_LABEL[k] ?? k, value: v, color: CATEGORY_COLOR[k] ?? "var(--fg-subtle)" }))}
-                      center={<><span className="text-[22px] font-semibold">{Object.values(d.classification.by_category).reduce((x, y) => x + y, 0)}</span><span className="text-[11px] text-fg-subtle">classified</span></>} />
+                      center={<><span className="text-xl font-semibold">{Object.values(d.classification.by_category).reduce((x, y) => x + y, 0)}</span><span className="text-2xs text-fg-subtle">classified</span></>} />
                     <div className="mt-3"><Legend items={Object.entries(d.classification.by_category).map(([k, v]) => ({ label: CATEGORY_LABEL[k] ?? k, color: CATEGORY_COLOR[k] ?? "var(--fg-subtle)", value: v }))} /></div>
+                    </>}
                   </div>
                 </Card>
               </div>
@@ -256,14 +268,18 @@ export default function Analytics() {
                   <CardHeader title="Model usage" description={`Calls and tool calls per ${d.bucket}`} actions={<Legend items={[
                     { label: "Model calls", color: CHART_COLORS[0] }, { label: "Tool calls", color: CHART_COLORS[2] }]} />} />
                   <div className="px-2 pb-3">
-                    <BarsChart data={d.series} xFormat={(t) => bucketLabel(t, d.bucket)} height={220} series={[
-                      { key: "llm_calls", name: "Model calls", color: CHART_COLORS[0] }, { key: "tool_calls", name: "Tool calls", color: CHART_COLORS[2] }]} />
+                    {d.series.length > 1 ? (
+                      <BarsChart data={d.series} xFormat={(t) => bucketLabel(t, d.bucket)} height={220} series={[
+                        { key: "llm_calls", name: "Model calls", color: CHART_COLORS[0] }, { key: "tool_calls", name: "Tool calls", color: CHART_COLORS[2] }]} />
+                    ) : <NoTrend bucket={d.bucket} what={d.series[0] && `${d.series[0].llm_calls} model calls, ${d.series[0].tool_calls} tool calls`} />}
                   </div>
                 </Card>
                 <Card>
                   <CardHeader title="Latency of recent model calls" description={`Last ${d.llm.recent.length} calls · dot size is tokens`} />
                   <div className="px-2 pb-3">
-                    <LatencyScatter data={d.llm.recent.map((r, i) => ({ i: i + 1, latency_ms: r.latency_ms, tokens: r.prompt_tokens + r.completion_tokens, ok: r.ok }))} />
+                    {!d.llm.recent.length ? <EmptyState icon={<Gauge />} title="No model calls recorded"
+                      description="The seeded examples are scripted and make no model calls. Latency appears here once the agent runs with a model." /> :
+                    <LatencyScatter data={d.llm.recent.map((r, i) => ({ i: i + 1, latency_ms: r.latency_ms, tokens: r.prompt_tokens + r.completion_tokens, ok: r.ok }))} />}
                   </div>
                 </Card>
               </div>
@@ -275,28 +291,28 @@ export default function Analytics() {
                 </Card>
                 <div className="space-y-4 lg:col-span-2">
                   <Card className="p-4">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold"><GitMerge className="size-4 text-violet" />Code fixes</div>
+                    <div className="flex items-center gap-2 text-sm font-semibold"><GitMerge className="size-4 text-violet" />Code fixes</div>
                     <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                       {[["Attempts", d.fixes.attempts], ["Passed tests", d.fixes.passed], ["Failed", d.fixes.failed + d.fixes.errored]].map(([k, v]) => (
-                        <div key={String(k)} className="rounded-md bg-surface-2/60 py-2"><p className="text-[18px] font-semibold tabular-nums">{v}</p><p className="text-[11px] text-fg-subtle">{k}</p></div>
+                        <div key={String(k)} className="rounded-md bg-surface-2/60 py-2"><p className="text-lg font-semibold tabular-nums">{v}</p><p className="text-2xs text-fg-subtle">{k}</p></div>
                       ))}
                     </div>
-                    <p className="mt-3 text-[12px] text-fg-muted">{plural(d.fixes.prs, "PR")} opened · {d.fixes.prs_merged} merged · {d.fixes.prs_rejected} rejected · {d.fixes.prs_open} open</p>
+                    <p className="mt-3 text-xs text-fg-muted">{plural(d.fixes.prs, "PR")} opened · {d.fixes.prs_merged} merged · {d.fixes.prs_rejected} rejected · {d.fixes.prs_open} open</p>
                   </Card>
                   <Card className="p-4">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold"><ShieldCheck className="size-4 text-success" />Human approvals</div>
+                    <div className="flex items-center gap-2 text-sm font-semibold"><ShieldCheck className="size-4 text-success" />Human approvals</div>
                     <div className="mt-2 space-y-1.5">
                       {d.approvals.by_kind.map((k) => (
-                        <div key={k.kind} className="flex items-center justify-between text-[12.5px]">
+                        <div key={k.kind} className="flex items-center justify-between text-sm">
                           <span className="text-fg-muted">{k.kind.replace("_", " ")}</span>
                           <span className="tabular-nums text-fg-subtle">
                             <span className="text-success">{k.approved}✓</span> · <span className="text-danger">{k.rejected}✗</span> · {k.pending} pending
                           </span>
                         </div>
                       ))}
-                      {!d.approvals.by_kind.length && <p className="text-[12px] text-fg-subtle">No approvals requested yet.</p>}
+                      {!d.approvals.by_kind.length && <p className="text-xs text-fg-subtle">No approvals requested yet.</p>}
                     </div>
-                    <p className="mt-2 text-[12px] text-fg-subtle">Average wait for a decision: {minutes(d.approvals.avg_wait_minutes)}</p>
+                    <p className="mt-2 text-xs text-fg-subtle">Average wait for a decision: {minutes(d.approvals.avg_wait_minutes)}</p>
                   </Card>
                 </div>
               </div>
@@ -304,8 +320,8 @@ export default function Analytics() {
               <Card>
                 <CardHeader icon={<Coins />} title="Cost by case" description="Token usage priced at the configured per-million-token rates (free tier: $0)." />
                 <div className="overflow-x-auto">
-                  <table className="w-full text-[12.5px]">
-                    <thead className="text-left text-[11px] uppercase tracking-[0.05em] text-fg-subtle">
+                  <table className="w-full text-sm">
+                    <thead className="text-left text-2xs uppercase tracking-[0.05em] text-fg-subtle">
                       <tr className="border-y border-border"><th className="px-4 py-2 font-medium">Case</th><th className="px-2 py-2 text-right font-medium">Model calls</th>
                         <th className="px-2 py-2 text-right font-medium">Prompt tokens</th><th className="px-2 py-2 text-right font-medium">Completion</th><th className="px-4 py-2 text-right font-medium">Cost</th></tr>
                     </thead>
@@ -322,7 +338,7 @@ export default function Analytics() {
                     </tbody>
                   </table>
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-[11.5px] text-fg-subtle">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-xs text-fg-subtle">
                   {d.llm.by_model.map((m) => (
                     <Tooltip key={m.model} content={`${m.failed} failed calls`}><span><span className="font-mono">{m.model}</span>: {m.calls} calls, {compact(m.tokens)} tokens</span></Tooltip>
                   ))}

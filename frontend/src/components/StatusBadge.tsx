@@ -53,7 +53,7 @@ export function CategoryBadge({ category, className }: { category?: string | nul
   return (
     <Badge tone={CATEGORY_TONE[category] ?? "neutral"} className={cn("[&_svg]:size-3", className)}>
       <Icon className="shrink-0" />
-      <span className="truncate leading-[1.35]">{CATEGORY_LABEL[category] ?? humanize(category)}</span>
+      <span className="leading-[1.35]">{CATEGORY_LABEL[category] ?? humanize(category)}</span>
     </Badge>
   );
 }
@@ -69,15 +69,14 @@ const PRIORITY: Record<string, { tone: Tone; bars: number }> = {
 export function PriorityIcon({ priority, className }: { priority?: string; className?: string }) {
   const p = PRIORITY[priority ?? ""];
   if (!p) {
-    return <span className={cn("inline-flex h-3 w-3.5 items-end gap-[2px] opacity-40", className)} role="img" aria-label="priority unknown">
-      {[1, 2, 3, 4].map((i) => <span key={i} className="w-[2px] rounded-sm bg-fg-subtle" style={{ height: 3 }} />)}
-    </span>;
+    // Not prioritised yet: keep the column aligned without drawing a meaningless marker.
+    return <span className={cn("inline-block h-3 w-3.5", className)} role="img" aria-label="priority not set yet" title="Priority not set yet" />;
   }
   if (priority === "critical") {
     return <AlertTriangle className={cn("size-3.5 text-danger", className)} role="img" aria-label="critical priority" />;
   }
   return (
-    <span className={cn("inline-flex h-3 w-3.5 items-end gap-[2px]", className)} role="img" aria-label={`${priority} priority`}>
+    <span className={cn("inline-flex h-3 w-3.5 items-end gap-[2px]", className)} role="img" aria-label={`${priority} priority`} title={`${priority} priority`}>
       {[1, 2, 3, 4].map((i) => (
         <span key={i} className={cn("w-[2px] rounded-sm", i <= p.bars ? "bg-fg-muted" : "bg-border-strong")} style={{ height: 3 + i * 2 }} />
       ))}

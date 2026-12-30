@@ -19,11 +19,11 @@ const KIND_ICON: Record<string, LucideIcon> = {
 const STATUS_TONE = { pending: "warning", approved: "success", rejected: "danger", superseded: "neutral" } as const;
 
 export function ApprovalCard({ approval: a, showCase, compact }: { approval: Approval; showCase?: boolean; compact?: boolean }) {
-  const { me, userName } = useSession();
+  const { me, userName, publicMode } = useSession();
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
   const Icon = KIND_ICON[a.kind] ?? ShieldCheck;
-  const mayDecide = a.status === "pending" && !!me && (me.role === a.requested_role || me.role === "admin");
+  const mayDecide = !publicMode && a.status === "pending" && !!me && (me.role === a.requested_role || me.role === "admin");
   // The server refuses to approve while these hold; rejecting stays possible (and is kept in the history).
   const blockers = a.status === "pending" ? a.blockers ?? [] : [];
   const decide = useMutation({
@@ -52,24 +52,24 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[13px] font-semibold text-fg">AP-{a.id} · {approvalLabel(a.kind)}</span>
+            <span className="text-sm font-semibold text-fg">AP-{a.id} · {approvalLabel(a.kind)}</span>
             {a.subject_ref && <Badge>{a.subject_ref}</Badge>}
             <Badge tone={STATUS_TONE[a.status] ?? "neutral"} dot>{humanize(a.status)}</Badge>
           </div>
-          <p className="mt-1 text-[12px] text-fg-subtle">
+          <p className="mt-1 text-xs text-fg-subtle">
             For {ROLE_LABEL[a.requested_role] ?? a.requested_role} · requested {relativeTime(a.created_at)}
             {showCase && a.can_open_case === false && <> · from a case you cannot open</>}
             {showCase && a.can_open_case !== false && <> · <Link to={`/cases/${a.case_id}`} className="text-fg-muted hover:text-fg">#{a.case_id} {a.case_title}</Link></>}
           </p>
-          <p className={cn("mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-fg", compact && "line-clamp-4")}>{a.summary}</p>
+          <p className={cn("mt-2 whitespace-pre-wrap text-sm leading-relaxed text-fg", compact && "line-clamp-4")}>{a.summary}</p>
           <ApprovalDetails details={a.details} />
           {a.decided_by && (
-            <p className="mt-2 text-[12px] text-fg-subtle">
+            <p className="mt-2 text-xs text-fg-subtle">
               {humanize(a.status)} by {userName(a.decided_by)} {relativeTime(a.decided_at)}{a.comment ? `: “${a.comment}”` : ""}
             </p>
           )}
           {blockers.length > 0 && (
-            <div className="mt-2 rounded-md border border-danger/30 bg-danger/[0.06] px-2.5 py-2 text-[12px]" role="note">
+            <div className="mt-2 rounded-md border border-danger/30 bg-danger/[0.06] px-2.5 py-2 text-xs" role="note">
               <p className="flex items-center gap-1.5 font-medium text-danger"><Ban className="size-3.5" /> Approval is blocked</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-5 text-fg-muted">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
             </div>
@@ -90,7 +90,7 @@ export function ApprovalCard({ approval: a, showCase, compact }: { approval: App
             </div>
           )}
           {a.status === "pending" && !mayDecide && (
-            <p className="mt-2 text-[12px] text-fg-subtle">Waiting for {ROLE_LABEL[a.requested_role] ?? a.requested_role}. Switch persona to decide.</p>
+            <p className="mt-2 text-xs text-fg-subtle">Waiting for {ROLE_LABEL[a.requested_role] ?? a.requested_role}. Switch persona to decide.</p>
           )}
         </div>
       </div>

@@ -14,6 +14,8 @@ export interface User {
 
 export interface Me extends User {
   permissions: string[];
+  /** Installation-wide permissions a demo persona may not use while registered accounts exist (enforced by the server). */
+  locked_permissions?: string[];
   email?: string | null;
   created_at?: string | null;
 }

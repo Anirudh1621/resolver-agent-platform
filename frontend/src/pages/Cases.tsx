@@ -61,6 +61,8 @@ function Inspector({ detail }: { detail: CaseDetail }) {
 function CaseHeader({ detail, left, right }: { detail: CaseDetail; left?: React.ReactNode; right?: React.ReactNode }) {
   const { userName } = useSession();
   const c = detail.case;
+  const [fullTitle, setFullTitle] = useState(false);
+  useEffect(() => setFullTitle(false), [c.id]);
   const report = useMutation({
     mutationFn: () => api.caseReport(c.id),
     onSuccess: (md) => { downloadText(`case-${c.id}-report.md`, md); toast.success("Report downloaded"); },
@@ -70,20 +72,24 @@ function CaseHeader({ detail, left, right }: { detail: CaseDetail; left?: React.
     <div className="flex shrink-0 items-start gap-2 border-b border-border bg-surface px-3 py-2.5 md:px-4">
       {left}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <PriorityIcon priority={c.priority} />
-          <span className="font-mono text-[12px] text-fg-subtle">#{c.id}</span>
-          <h1 className="min-w-0 truncate text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{c.title}</h1>
+        <div className="flex items-start gap-2">
+          <PriorityIcon priority={c.priority} className="mt-[6px] shrink-0" />
+          <span className="mt-0.5 shrink-0 font-mono text-xs text-fg-subtle">#{c.id}</span>
+          <h1 className="min-w-0 text-md font-semibold leading-[22px] tracking-[-0.01em] text-fg">
+            {/* Long titles are clamped to two lines; a tap or click shows the whole title, also on touch screens. */}
+            <button type="button" onClick={() => setFullTitle((v) => !v)} aria-expanded={fullTitle} title={fullTitle ? undefined : c.title}
+              className={cn("rounded-sm text-left", !fullTitle && "line-clamp-2")}>{c.title}</button>
+          </h1>
           {!!c.is_example && <Badge tone="violet" title="Seeded example to show the workflow, not real work">Example</Badge>}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
           <StatusBadge status={c.status} />
           <CategoryBadge category={c.classification?.category} />
-          {!!c.busy && <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-accent"><Radio className="size-3 animate-pulse" />Agent working</span>}
-          <span className="inline-flex items-center gap-1 text-[11.5px] text-fg-subtle"><UserRound className="size-3" />{userName(c.requester_id)}</span>
-          <span className="text-[11.5px] text-fg-subtle">opened {relativeTime(c.created_at)}</span>
-          {c.duplicate_of && <Link to={`/cases/${c.duplicate_of}`} className="text-[11.5px] text-accent hover:underline">duplicate of #{c.duplicate_of}</Link>}
-          {c.duplicate_hidden && <span className="text-[11.5px] text-fg-subtle">linked to an existing report</span>}
+          {!!c.busy && <span className="inline-flex items-center gap-1 text-xs font-medium text-accent"><Radio className="size-3 animate-pulse" />Agent working</span>}
+          <span className="inline-flex items-center gap-1 text-xs text-fg-subtle"><UserRound className="size-3" />{userName(c.requester_id)}</span>
+          <span className="text-xs text-fg-subtle">opened {relativeTime(c.created_at)}</span>
+          {c.duplicate_of && <Link to={`/cases/${c.duplicate_of}`} className="text-xs text-accent hover:underline">duplicate of #{c.duplicate_of}</Link>}
+          {c.duplicate_hidden && <span className="text-xs text-fg-subtle">linked to an existing report</span>}
         </div>
       </div>
       <DropdownMenu>
@@ -129,7 +135,7 @@ function NoCaseSelected({ count }: { count: number }) {
       description={count ? "Pick a case on the left to open its conversation, the agent's activity and any fixes, PRDs or tickets." : "Describe a problem or an idea in plain language. Resolver works out what kind of request it is and takes it from there."}
       action={<div className="flex flex-col items-center gap-3">
         {shell.canCreate && <Button variant="primary" size="sm" onClick={() => shell.openNewCase()}><Plus /> New request</Button>}
-        <span className="hidden text-[11.5px] text-fg-subtle lg:block"><Kbd>[</Kbd> toggles the case list, <Kbd>]</Kbd> the inspector</span>
+        <span className="hidden text-xs text-fg-subtle lg:block"><Kbd>[</Kbd> toggles the case list, <Kbd>]</Kbd> the inspector</span>
       </div>} />
   );
 }
@@ -180,7 +186,7 @@ function DesktopWorkspace({ caseId }: { caseId?: number }) {
   return (
     <Group orientation="horizontal" id="resolver.cases" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}
       className="min-h-0 flex-1">
-      <Panel id="list" panelRef={listRef} defaultSize="24" minSize="16" maxSize="36" collapsible collapsedSize="0"
+      <Panel id="list" panelRef={listRef} defaultSize="22" minSize="16" maxSize="36" collapsible collapsedSize="0"
         onResize={(s) => setListCollapsed(s.asPercentage === 0)}>
         <CaseList cases={cases.data ?? []} loading={cases.isLoading} activeId={caseId} />
       </Panel>
@@ -198,7 +204,7 @@ function DesktopWorkspace({ caseId }: { caseId?: number }) {
       </Panel>
       {showInspector && <Separator className={sepClass} />}
       {showInspector && (
-        <Panel id="inspector" panelRef={inspectorRef} defaultSize="36" minSize="26" maxSize="55" collapsible collapsedSize="0"
+        <Panel id="inspector" panelRef={inspectorRef} defaultSize="33" minSize="26" maxSize="55" collapsible collapsedSize="0"
           onResize={(s) => setInspectorCollapsed(s.asPercentage === 0)} className="border-l-0">
           <Inspector detail={detail.data!} />
         </Panel>
@@ -210,7 +216,9 @@ function DesktopWorkspace({ caseId }: { caseId?: number }) {
 function MobileWorkspace({ caseId }: { caseId?: number }) {
   const cases = useQuery({ queryKey: ["cases"], queryFn: api.cases, enabled: !caseId });
   const detail = useCase(caseId);
-  const [pane, setPane] = useState<"chat" | "details">("chat");
+  const [params] = useSearchParams();
+  // A link to a specific tab (from a notification or the palette) opens the details, not the conversation.
+  const [pane, setPane] = useState<"chat" | "details">(() => (params.get("tab") ? "details" : "chat"));
   const navigate = useNavigate();
   if (!caseId) return <div className="min-h-0 flex-1"><CaseList cases={cases.data ?? []} loading={cases.isLoading} /></div>;
   if (detail.error) return <CaseUnavailable error={detail.error} />;
@@ -241,7 +249,7 @@ export default function Cases() {
     <>
       <PageHeader
         title={<Breadcrumb items={caseId ? [<Link key="c" to="/cases" className="hover:text-fg">Cases</Link>, `#${caseId}`] : ["Cases"]} />}
-        actions={shell.canCreate && <Button size="sm" variant="primary" onClick={() => shell.openNewCase()} className="hidden sm:inline-flex"><Plus /> New request</Button>} />
+        actions={shell.canCreate && <Button size="sm" variant="primary" onClick={() => shell.openNewCase()} className="md:hidden"><Plus /> New request</Button>} />
       {desktop ? <DesktopWorkspace caseId={caseId} /> : <MobileWorkspace caseId={caseId} />}
     </>
   );

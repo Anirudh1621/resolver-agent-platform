@@ -16,7 +16,7 @@ export function Logo({ collapsed, className }: { collapsed?: boolean; className?
   return (
     <div className={cn("flex items-center gap-2.5", className)}>
       <LogoMark size={26} />
-      {!collapsed && <span className="text-[15px] font-semibold tracking-[-0.02em] text-fg">Resolver</span>}
+      {!collapsed && <span className="text-md font-semibold tracking-[-0.02em] text-fg">Resolver</span>}
     </div>
   );
 }

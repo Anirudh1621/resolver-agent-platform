@@ -13,12 +13,12 @@ export function RecordedStatus({ items, className }: { items: StatusItem[]; clas
   if (!items.length) return null;
   return (
     <section aria-label="Recorded by the platform" className={cn("rounded-md border border-border bg-surface px-3 py-2", className)}>
-      <h3 className="flex items-center gap-1.5 text-[11.5px] font-medium text-fg-subtle"><DatabaseZap className="size-3.5" /> Recorded by the platform</h3>
+      <h3 className="flex items-center gap-1.5 text-xs font-medium text-fg-subtle"><DatabaseZap className="size-3.5" /> Recorded by the platform</h3>
       <ul className="mt-1 space-y-0.5">
         {items.map((i) => {
           const t = TONE[i.tone];
           return (
-            <li key={i.text} className="flex items-start gap-2 text-[12.5px] text-fg">
+            <li key={i.text} className="flex items-start gap-2 text-sm text-fg">
               <t.icon className={cn("mt-[3px] size-3.5 shrink-0", t.className)} aria-hidden /><span><span className="sr-only">{t.label}: </span>{i.text}</span>
             </li>
           );
@@ -37,7 +37,7 @@ export function RepairProgress({ status }: { status: RepairStatus }) {
         <h3 className="text-sm font-semibold">{status.title}</h3>
         <span className="text-xs text-fg-subtle">{status.attempt ? "Attempt #" + status.attempt : "Case record"}</span>
       </div>
-      <p className="mt-1 text-[13px] text-fg-subtle">{status.detail}</p>
+      <p className="mt-1 text-sm text-fg-subtle">{status.detail}</p>
       {status.attempt && (
         <ol className="mt-3 grid grid-cols-5 gap-1">
           {checkpoints.map((label, i) => {

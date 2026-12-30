@@ -42,15 +42,42 @@ def seed_users() -> None:
     db.execute("UPDATE users SET role='finance' WHERE id='neha' AND role='requester' AND title='Finance Controller'")
 
 
+# Installation-wide controls: each changes what every user of this installation gets (the model the agent uses, injected
+# faults, follow-ups and retries on every case, the shared sample service).
+PLATFORM_PERMS = frozenset({"settings.manage", "faults.manage", "followups.run", "sandbox.reset"})
+
+
+def accounts_exist() -> bool:
+    return db.q1("SELECT 1 AS x FROM accounts LIMIT 1") is not None
+
+
+def platform_locked(user: dict, perm: str) -> bool:
+    """A demo persona is picked without a password, so once registered people use this installation it may no longer
+    change what they get. Without accounts, the demo administrator keeps every control for a self-contained demo."""
+    return perm in PLATFORM_PERMS and is_persona(user) and accounts_exist()
+
+
+def locked_permissions(user: dict) -> list[str]:
+    """The installation-wide permissions this user's role has but may not use now (shown so the UI can explain why)."""
+    perms = ROLE_PERMISSIONS.get(user["role"], set())
+    return sorted(p for p in PLATFORM_PERMS if ("*" in perms or p in perms) and platform_locked(user, p))
+
+
 def has_perm(user: dict, perm: str) -> bool:
     perms = ROLE_PERMISSIONS.get(user["role"], set())
-    return "*" in perms or perm in perms
+    return ("*" in perms or perm in perms) and not platform_locked(user, perm)
+
+
+PLATFORM_LOCKED = ("Registered accounts use this installation, so a demo persona cannot change installation-wide "
+                   "settings. Sign in as a registered administrator.")
 
 
 def require(user: dict, perm: str) -> None:
     if not has_perm(user, perm):
-        db.audit("rbac.denied", {"perm": perm, "role": user["role"]}, actor_type="user", actor_id=user["id"], ok=False)
-        raise HTTPException(403, f"{user['name']} ({user['role']}) lacks permission '{perm}'")
+        locked = perm in locked_permissions(user)        # the role has it, but a persona may not use it right now
+        db.audit("rbac.denied", {"perm": perm, "role": user["role"], **({"persona_locked": True} if locked else {})},
+                 actor_type="user", actor_id=user["id"], ok=False)
+        raise HTTPException(403, PLATFORM_LOCKED if locked else f"{user['name']} ({user['role']}) lacks permission '{perm}'")
 
 
 def get_user(user_id: str) -> dict | None:

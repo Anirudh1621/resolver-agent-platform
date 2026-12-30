@@ -23,8 +23,8 @@ export default function Approvals() {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 md:px-6">
           <div>
-            <h1 className="text-[20px] font-semibold tracking-[-0.02em]">Waiting for your decision</h1>
-            <p className="mt-1 text-[13px] text-fg-muted">
+            <h1 className="text-xl font-semibold tracking-[-0.02em]">Waiting for your decision</h1>
+            <p className="mt-1 text-sm text-fg-muted">
               Approvals are bound to a role: {me ? <>you see the ones assigned to <b className="font-medium text-fg">{ROLE_LABEL[me.role]}</b>.</> : null}{" "}
               Every decision is audited and wakes the agent to continue.
             </p>
@@ -57,16 +57,16 @@ export default function Approvals() {
                   <Link key={a.id} to={`/cases/${a.case_id}`} className="flex items-start gap-3 px-3.5 py-2.5 hover:bg-surface-2/60">
                     {a.status === "approved" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" /> : <XCircle className="mt-0.5 size-4 shrink-0 text-danger" />}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] text-fg">
+                      <p className="truncate text-sm text-fg">
                         <span className="font-medium">{approvalLabel(a.kind)}</span>
                         <span className="text-fg-subtle"> · AP-{a.id}{a.subject_ref ? ` · ${a.subject_ref}` : ""} · #{a.case_id} {a.case_title}</span>
                       </p>
-                      <p className="truncate text-[12px] text-fg-subtle">
+                      <p className="truncate text-xs text-fg-subtle">
                         {a.status === "approved" ? "Approved" : "Rejected"} by {a.decided_by ? userName(a.decided_by) : "unknown"}
                         {a.comment ? <> · “{a.comment}”</> : null}
                       </p>
                     </div>
-                    <span className="shrink-0 text-[11.5px] tabular-nums text-fg-subtle">{relativeTime(a.decided_at)}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-fg-subtle">{relativeTime(a.decided_at)}</span>
                   </Link>
                 ))}
               </Card>

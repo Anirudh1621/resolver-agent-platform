@@ -78,7 +78,7 @@ function ValidationPanel({ detail }: { detail: CaseDetail }) {
   const reopenable = ["resolved", "closed"].includes(c.status) && can("case.message") && !!me;
   if (!awaiting && !reopenable) return null;
   return (
-    <div className="mx-4 mb-2 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 py-2.5 text-[12.5px] md:mx-6" role="region" aria-label="Confirm the outcome">
+    <div className="mx-4 mb-2 rounded-lg border border-accent/30 bg-accent/[0.05] px-3 py-2.5 text-sm md:mx-6" role="region" aria-label="Confirm the outcome">
       {awaiting ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-[220px] flex-1 text-fg"><span className="font-medium">Did this solve your problem?</span> The case is resolved only when you confirm.
@@ -103,7 +103,7 @@ function ValidationPanel({ detail }: { detail: CaseDetail }) {
           <label htmlFor={`reopen-${c.id}`} className="sr-only">What is still wrong?</label>
           <textarea id={`reopen-${c.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={20000}
             placeholder="What is still wrong? (required)"
-            className="min-h-[36px] flex-1 resize-y rounded-md border border-border bg-surface px-2 py-1.5 text-[13px] text-fg outline-none focus:border-accent/50" />
+            className="min-h-[36px] flex-1 resize-y rounded-md border border-border bg-surface px-2 py-1.5 text-sm text-fg outline-none focus:border-accent/50" />
           <Button size="sm" variant="primary" disabled={!reason.trim()} loading={reopen.isPending} onClick={() => reopen.mutate()}>Reopen case</Button>
         </div>
       )}
@@ -119,11 +119,11 @@ function EventRow({ m }: { m: Message }) {
     <div className="group flex items-start gap-2.5 px-4 py-1 md:px-6">
       <span className={cn("mt-[3px] flex size-5 shrink-0 items-center justify-center", tone)}><Icon className="size-3.5" /></span>
       <button type="button" disabled={!long} onClick={() => setOpen(!open)}
-        className={cn("min-w-0 flex-1 text-left text-[12.5px] leading-relaxed text-fg-muted", !open && long && "line-clamp-2", long && "cursor-pointer")}>
+        className={cn("min-w-0 flex-1 text-left text-sm leading-relaxed text-fg-muted", !open && long && "line-clamp-2", long && "cursor-pointer")}>
         {eventText(m.content)}
       </button>
       <Tooltip content={absoluteTime(m.created_at)}>
-        <span className="mt-[3px] shrink-0 text-[11px] tabular-nums text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100">{clockTime(m.created_at)}</span>
+        <span className="mt-[3px] shrink-0 text-2xs tabular-nums text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100">{clockTime(m.created_at)}</span>
       </Tooltip>
     </div>
   );
@@ -139,16 +139,16 @@ function MessageRow({ m, example, status }: { m: Message; example?: boolean; sta
       <div className="pt-0.5">{agent ? <LogoMark size={26} /> : <Avatar name={author?.name ?? m.author_id ?? "?"} id={m.author_id} size={26} />}</div>
       <div className="min-w-0 flex-1">
         <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[13px] font-semibold text-fg">{agent ? "Resolver" : author?.name ?? m.author_id}</span>
+          <span className="text-sm font-semibold text-fg">{agent ? "Resolver" : author?.name ?? m.author_id}</span>
           {agent ? (m.meta?.scripted === "test_fixture"
             ? <Badge tone="violet" title="Written by the browser-test seed script, not by a model">Test fixture, no model</Badge>
             : example || m.meta?.scripted === "example"
               ? <Badge tone="violet" title="Written by the setup script to show the workflow, not by a model">Example, no model</Badge>
-              : <Badge tone="accent">AI agent</Badge>) : author && <span className="text-[12px] text-fg-subtle">{author.title} · {ROLE_LABEL[author.role]}</span>}
+              : <Badge tone="accent">AI agent</Badge>) : author && <span className="text-xs text-fg-subtle">{[author.title, ROLE_LABEL[author.role]].filter((t, i, all) => t && all.indexOf(t) === i).join(" · ")}</span>}
           <Tooltip content={absoluteTime(m.created_at)}>
-            <time className="text-[11.5px] text-fg-subtle" dateTime={m.created_at}>{relativeTime(m.created_at)}</time>
+            <time className="text-xs text-fg-subtle" dateTime={m.created_at}>{relativeTime(m.created_at)}</time>
           </Tooltip>
-          {agent && m.meta?.steps != null && <span className="text-[11.5px] text-fg-subtle">· {m.meta.steps} step{m.meta.steps === 1 ? "" : "s"}</span>}
+          {agent && m.meta?.steps != null && <span className="text-xs text-fg-subtle">· {m.meta.steps} step{m.meta.steps === 1 ? "" : "s"}</span>}
           <CopyButton text={m.content} className="absolute right-3 top-2 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100" />
         </header>
         <Markdown className="mt-1">{m.content}</Markdown>
@@ -170,25 +170,25 @@ function WorkingIndicator({ detail }: { detail: CaseDetail }) {
   const elapsed = Math.max(0, Math.round((Date.now() - started) / 1000));
   return (
     <div className="mx-4 my-2 rounded-lg border border-accent/25 bg-accent/[0.05] px-3.5 py-2.5 md:mx-6" role="status" aria-live="polite">
-      <div className="flex items-center gap-2.5 text-[13px] text-fg">
+      <div className="flex items-center gap-2.5 text-sm text-fg">
         <LogoMark size={20} />
         <span className="font-medium">Resolver is working</span>
         <Spinner className="text-accent" />
-        <span className="ml-auto text-[11.5px] tabular-nums text-fg-subtle">{elapsed < 3600 ? `${elapsed}s` : ""}</span>
+        <span className="ml-auto text-xs tabular-nums text-fg-subtle">{elapsed < 3600 ? `${elapsed}s` : ""}</span>
       </div>
       {turn && turn.tools.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1 pl-[30px]">
           {turn.tools.slice(-6).map((t, i, arr) => (
-            <span key={t + i} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]",
+            <span key={t + i} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-2xs",
               i === arr.length - 1 ? "border-accent/40 bg-accent/10 text-accent" : "border-border bg-surface text-fg-subtle")}>
               <Wrench className="size-3" />{t}
             </span>
           ))}
-          <span className="text-[11.5px] text-fg-subtle">· {turn.tool_calls} tool calls · {turn.llm_calls} model calls</span>
+          <span className="text-xs text-fg-subtle">· {turn.tool_calls} tool calls · {turn.llm_calls} model calls</span>
         </div>
       )}
       {!turn?.tools.length && lastTool && (
-        <p className="mt-1 pl-[30px] text-[12px] text-fg-subtle">Last action: {lastTool.action.slice(5)}</p>
+        <p className="mt-1 pl-[30px] text-xs text-fg-subtle">Last action: {lastTool.action.slice(5)}</p>
       )}
     </div>
   );
@@ -230,7 +230,7 @@ function foldTechnical(messages: Message[], engineering: boolean): (Message | Me
 function TechnicalSteps({ steps }: { steps: Message[] }) {
   return (
     <details className="group/steps">
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-1 text-[12.5px] text-fg-muted hover:text-fg md:px-6 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-1 text-sm text-fg-muted hover:text-fg md:px-6 [&::-webkit-details-marker]:hidden">
         <span className="flex size-5 shrink-0 items-center justify-center text-fg-subtle"><Wrench className="size-3.5" /></span>
         Resolver worked on a repair in a separate copy · <span className="underline underline-offset-2">{steps.length} technical step{steps.length === 1 ? "" : "s"}</span>
       </summary>
@@ -333,6 +333,8 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
   };
   const chips = useMemo(() => suggestions(detail, me?.id), [detail, me?.id]);
   const publicMode = usePublicMode();
+  const { isPersona } = useSession();
+  const readOnly = publicMode && isPersona;      // registered accounts may still write on their own requests
   const engineering = can("case.view_all");
   const rows = useMemo(() => foldTechnical(detail.messages, engineering), [detail.messages, engineering]);
   const lastReply = detail.messages.findLast((m) => m.author_type === "agent")?.id;  // the current state goes with the newest reply only
@@ -364,13 +366,13 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
 
       {unseen > 0 && (
         <button onClick={() => { const el = scroller.current!; el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }}
-          className="absolute bottom-[132px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-[12px] font-medium text-fg shadow-pop animate-pop-in">
+          className="absolute bottom-[132px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-fg shadow-pop animate-pop-in">
           <ArrowDown className="size-3.5" /> {unseen} new
         </button>
       )}
 
       {c.last_error && !c.busy && (
-        <div className="mx-4 mb-2 flex items-start gap-2.5 rounded-lg border border-danger/30 bg-danger/[0.07] px-3 py-2 text-[12.5px] md:mx-6" role="alert">
+        <div className="mx-4 mb-2 flex items-start gap-2.5 rounded-lg border border-danger/30 bg-danger/[0.07] px-3 py-2 text-sm md:mx-6" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
           <div className="min-w-0 flex-1">
             <p className="font-medium text-fg">The last agent turn did not finish</p>
@@ -388,16 +390,21 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
       {!publicMode && <ConfirmDecisions detail={detail} />}
       {!publicMode && <ValidationPanel key={c.id} detail={detail} />}
 
-      {publicMode ? (
-        <div className="flex items-center gap-2 border-t border-border bg-surface px-4 py-3 text-[12.5px] text-fg-muted md:px-6">
-          <Eye className="size-4 shrink-0" /> Read-only public demo: replies are disabled. Run Resolver locally to talk to the agent.
+      {publicMode && !readOnly && (
+        <div className="flex items-start gap-2 border-t border-border bg-warning/10 px-4 py-2.5 text-sm text-fg md:px-6">
+          <Eye className="mt-0.5 size-4 shrink-0" /> The AI agent is switched off on this public demo. Your messages are saved, but nobody will answer them.
+        </div>
+      )}
+      {readOnly ? (
+        <div className="flex items-center gap-2 border-t border-border bg-surface px-4 py-3 text-sm text-fg-muted md:px-6">
+          <Eye className="size-4 shrink-0" /> Read-only public demo: guests can look but not reply. Run Resolver locally to talk to the agent.
         </div>
       ) : (
       <div className="border-t border-border bg-surface px-3 pb-3 pt-2 md:px-5">
-        <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
+        <div className={cn("mb-2 flex gap-1.5 overflow-x-auto pb-0.5", publicMode && "hidden")}>
           {chips.map((s) => (
             <button key={s} onClick={() => { write(s, true); area.current?.focus(); }}
-              className="shrink-0 rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[12px] text-fg-muted transition-colors hover:border-border-strong hover:text-fg">
+              className="shrink-0 rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs text-fg-muted transition-colors hover:border-border-strong hover:text-fg">
               {s}
             </button>
           ))}
@@ -405,19 +412,19 @@ export function Conversation({ detail }: { detail: CaseDetail }) {
         <div className="flex items-end gap-2 rounded-lg border border-border bg-bg-subtle p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-accent/50 focus-within:ring-[3px] focus-within:ring-accent/12">
           <textarea ref={area} value={text} onChange={(e) => write(e.target.value)} rows={1} maxLength={20000}
             aria-label="Reply to Resolver"
-            placeholder={c.busy ? "Resolver is working. You can still add information…" : "Reply to Resolver…"}
+            placeholder={publicMode ? "Add a note to your request…" : c.busy ? "Resolver is working. You can still add information…" : "Reply to Resolver…"}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 submit();
               }
             }}
-            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2 text-[13.5px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle" />
+            className="max-h-[200px] min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2 text-base leading-relaxed text-fg outline-none placeholder:text-fg-subtle" />
           <Button variant="primary" size="icon" onClick={submit} disabled={!text.trim()} loading={send.isPending} aria-label="Send">
             {!send.isPending && <SendHorizonal />}
           </Button>
         </div>
-        <p className="mt-1.5 hidden items-center gap-1 text-[11px] text-fg-subtle sm:flex">
+        <p className="mt-1.5 hidden items-center gap-1 text-2xs text-fg-subtle sm:flex">
           <Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd><Kbd>Enter</Kbd> new line · drafts are kept per case
         </p>
       </div>

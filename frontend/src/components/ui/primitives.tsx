@@ -38,7 +38,7 @@ export function Badge({ tone = "neutral", dot, className, children, ...props }:
   HTMLAttributes<HTMLSpanElement> & { tone?: Tone; dot?: boolean }) {
   return (
     <span
-      className={cn("inline-flex h-[20px] items-center gap-1.5 whitespace-nowrap rounded-[5px] border px-1.5 text-[11.5px] font-medium leading-none",
+      className={cn("inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium leading-none",
         toneClass[tone], className)}
       {...props}
     >
@@ -55,12 +55,12 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
 export function CardHeader({ title, description, icon, actions, className }:
   { title: ReactNode; description?: ReactNode; icon?: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex items-start justify-between gap-3 px-4 pt-3.5 pb-2", className)}>
+    <div className={cn("flex items-start justify-between gap-3 px-4 pt-4 pb-2.5", className)}>
       <div className="flex min-w-0 items-center gap-2">
         {icon && <span className="text-fg-subtle [&_svg]:size-4">{icon}</span>}
         <div className="min-w-0">
-          <h3 className="truncate text-[13px] font-semibold tracking-[-0.005em] text-fg">{title}</h3>
-          {description && <p className="mt-0.5 text-[12px] text-fg-subtle">{description}</p>}
+          <h3 className="text-base font-semibold tracking-[-0.01em] text-fg">{title}</h3>
+          {description && <p className="mt-0.5 text-sm text-fg-subtle">{description}</p>}
         </div>
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
@@ -70,7 +70,7 @@ export function CardHeader({ title, description, icon, actions, className }:
 
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <kbd className={cn("inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-surface-2 px-1 font-sans text-[10.5px] font-medium text-fg-subtle", className)}>
+    <kbd className={cn("inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border border-border bg-surface-2 px-1 font-sans text-2xs font-medium text-fg-subtle", className)}>
       {children}
     </kbd>
   );
@@ -116,14 +116,14 @@ export function Meter({ value, tone = "accent", className, label }: { value: num
 export function EmptyState({ icon, title, description, action, className }:
   { icon?: ReactNode; title: string; description?: ReactNode; action?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center px-6 py-10 text-center animate-fade-in", className)}>
+    <div className={cn("flex flex-col items-center justify-center px-6 py-12 text-center animate-fade-in", className)}>
       {icon && (
         <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-border bg-surface-2 text-fg-subtle shadow-soft [&_svg]:size-[18px]">
           {icon}
         </div>
       )}
-      <p className="text-[13.5px] font-medium text-fg">{title}</p>
-      {description && <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
+      <p className="text-md font-semibold text-fg">{title}</p>
+      {description && <p className="mt-1 max-w-sm text-sm leading-relaxed text-fg-subtle">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -132,13 +132,13 @@ export function EmptyState({ icon, title, description, action, className }:
 export function Stat({ label, value, hint, icon, tone, className }:
   { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; tone?: Tone; className?: string }) {
   return (
-    <Card className={cn("px-4 py-3.5", className)}>
+    <Card className={cn("px-4 py-4", className)}>
       <div className="flex items-center justify-between">
-        <span className="text-[12px] font-medium text-fg-subtle">{label}</span>
+        <span className="text-sm font-medium text-fg-muted">{label}</span>
         {icon && <span className={cn("[&_svg]:size-4", tone ? textTone[tone] : "text-fg-subtle")}>{icon}</span>}
       </div>
-      <div className="mt-1.5 text-[22px] font-semibold tabular-nums tracking-[-0.02em] text-fg">{value}</div>
-      {hint && <div className="mt-0.5 truncate text-[12px] text-fg-subtle">{hint}</div>}
+      <div className="mt-2 text-2xl font-semibold tabular-nums tracking-[-0.02em] text-fg">{value}</div>
+      {hint && <div className="mt-1 text-xs text-fg-subtle [overflow-wrap:anywhere]">{hint}</div>}
     </Card>
   );
 }
@@ -146,7 +146,7 @@ export function Stat({ label, value, hint, icon, tone, className }:
 export function SectionLabel({ children, className, actions }: { children: ReactNode; className?: string; actions?: ReactNode }) {
   return (
     <div className={cn("mb-2 flex items-center justify-between", className)}>
-      <h4 className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">{children}</h4>
+      <h4 className="text-xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">{children}</h4>
       {actions}
     </div>
   );

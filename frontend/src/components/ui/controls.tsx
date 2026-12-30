@@ -18,7 +18,7 @@ export function TabsTrigger({ className, children, count, ...props }:
   ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & { count?: number }) {
   return (
     <TabsPrimitive.Trigger
-      className={cn("relative inline-flex h-9 shrink-0 items-center gap-1.5 px-2.5 text-[13px] font-medium text-fg-subtle outline-none transition-colors",
+      className={cn("relative inline-flex h-9 shrink-0 items-center gap-1.5 px-2.5 text-sm font-medium text-fg-subtle outline-none transition-colors",
         "hover:text-fg data-[state=active]:text-fg [&_svg]:size-[14px]",
         "after:absolute after:inset-x-2 after:-bottom-px after:h-[2px] after:rounded-full after:bg-transparent data-[state=active]:after:bg-accent",
         "focus-visible:ring-2 focus-visible:ring-ring rounded-sm", className)}
@@ -26,7 +26,7 @@ export function TabsTrigger({ className, children, count, ...props }:
     >
       {children}
       {count != null && count > 0 && (
-        <span className="rounded bg-surface-3 px-1 text-[10.5px] tabular-nums text-fg-muted">{count}</span>
+        <span className="rounded bg-surface-3 px-1 text-2xs tabular-nums text-fg-muted">{count}</span>
       )}
     </TabsPrimitive.Trigger>
   );
@@ -39,7 +39,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
     <div role="tablist" className={cn("inline-flex rounded-md border border-border bg-surface-2 p-0.5", className)}>
       {options.map((o) => (
         <button key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
-          className={cn("h-6 whitespace-nowrap rounded-[5px] px-2.5 text-[12px] font-medium transition-colors",
+          className={cn("h-6 whitespace-nowrap rounded-[5px] px-2.5 text-xs font-medium transition-colors",
             value === o.value ? "bg-surface text-fg shadow-soft" : "text-fg-subtle hover:text-fg")}>
           {o.label}
         </button>
@@ -56,9 +56,9 @@ export function Select({ value, onValueChange, options, placeholder, className, 
   return (
     <SelectPrimitive.Root value={value} onValueChange={onValueChange}>
       <SelectPrimitive.Trigger aria-label={ariaLabel}
-        className={cn("inline-flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 text-[13px] text-fg shadow-soft",
+        className={cn("inline-flex items-center justify-between gap-2 rounded-md border border-border bg-surface px-2.5 text-sm text-fg shadow-soft",
           "hover:border-border-strong focus:outline-none focus:ring-[3px] focus:ring-accent/15 data-[placeholder]:text-fg-subtle",
-          size === "sm" ? "h-7 text-[12.5px]" : "h-8", className)}>
+          size === "sm" ? "h-7 text-sm" : "h-8", className)}>
         <SelectPrimitive.Value placeholder={placeholder} />
         <SelectPrimitive.Icon><ChevronDown className="size-3.5 text-fg-subtle" /></SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
@@ -68,7 +68,7 @@ export function Select({ value, onValueChange, options, placeholder, className, 
           <SelectPrimitive.Viewport>
             {options.map((o) => (
               <SelectPrimitive.Item key={o.value} value={o.value}
-                className="relative flex cursor-default select-none items-center rounded-md py-1.5 pl-7 pr-2 text-[13px] outline-none data-[highlighted]:bg-surface-2">
+                className="relative flex cursor-default select-none items-center rounded-md py-1.5 pl-7 pr-2 text-sm outline-none data-[highlighted]:bg-surface-2">
                 <SelectPrimitive.ItemIndicator className="absolute left-2"><Check className="size-3.5 text-accent" /></SelectPrimitive.ItemIndicator>
                 <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
               </SelectPrimitive.Item>

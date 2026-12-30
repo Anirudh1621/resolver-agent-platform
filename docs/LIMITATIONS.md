@@ -2,7 +2,7 @@
 
 ## Status of verification (29 December 2026)
 - **Verified on the development machine, without a model:**
-  - The backend: 1,899 tests pass on Windows (Python 3.14), with no expected failures and nothing skipped (the version before
+  - The backend: 1,902 tests pass on Windows (Python 3.14), with no expected failures and nothing skipped (the version before
     the last corrections also passed on Linux, Python 3.12, in CI); the 13 tests of the sample service pass; rescoring the
     recorded runs gives exactly the recorded scores.
   - The web app: type checks of the app and the browser tests, the production build, 37 browser flows and 40 accessibility
@@ -115,8 +115,9 @@
     `PASSWORD_RESET_LOG_LINKS=true` writes reset links to the server log; public mode always switches that off.
   - The demo personas need no password, so none of them, the demo administrator included, can see or change a
     registered person's account, cases or details, or have them quoted by the agent. Only a registered administrator
-    manages accounts. The demo administrator's platform controls (fault injection, the model, running follow-ups) still
-    act on the whole local installation: set `DEMO_PERSONAS=false` where real people have accounts.
+    manages accounts. Once any account exists, the demo administrator also loses the installation-wide controls
+    (the model, fault injection, the follow-up sweep, the sample-service reset); without accounts it keeps them for a
+    self-contained demo. Set `DEMO_PERSONAS=false` where real people have accounts and guests are not wanted at all.
 - **Single process:** SQLite, an in-process thread pool, and an in-process follow-up and retry worker.
   - Running several instances needs Postgres, a shared queue and distributed locks.
   - With `BACKGROUND_WORKERS=false`, failed turns are retried only by the Retry button.

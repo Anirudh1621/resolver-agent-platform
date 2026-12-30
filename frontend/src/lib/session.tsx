@@ -38,6 +38,8 @@ interface Session {
   signedInWithAccount: () => void;
   signOut: () => void;
   can: (perm: string) => boolean;
+  /** The public demo: the server refuses every change except a registered account's own requests and messages. */
+  publicMode: boolean;
   userName: (id?: string | null) => string;
   userById: (id?: string | null) => User | undefined;
 }
@@ -96,6 +98,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Session>(() => {
     const list = users.data ?? [];
     const perms = me.data?.permissions ?? [];
+    const locked = me.data?.locked_permissions ?? [];
+    const publicMode = !!authConfig.data?.public_mode;
+    // On the public demo only viewing stays, plus an account's own requests and messages, so no control is offered that the server refuses.
+    const publicAllows = (perm: string) => perm === "case.view_all" || (!persona && (perm === "case.create" || perm === "case.message"));
     return {
       userId,
       isPersona: !!persona,
@@ -107,7 +113,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn,
       signedInWithAccount,
       signOut,
-      can: (perm) => perms.includes("*") || perms.includes(perm),
+      can: (perm) => !locked.includes(perm) && (perms.includes("*") || perms.includes(perm)) && (!publicMode || publicAllows(perm)),
+      publicMode,
       userName: (id) => (id === "agent" ? "Resolver" : id === "system" ? "System" : list.find((u) => u.id === id)?.name ?? id ?? "-"),
       userById: (id) => list.find((u) => u.id === id),
     };

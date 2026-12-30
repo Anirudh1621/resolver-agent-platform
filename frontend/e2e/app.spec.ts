@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CASE, openAs, showChangingAnswer, showCutOffDeployment } from "./helpers";
+import { CASE, openAs, REGISTERED_ADMIN, showChangingAnswer, showCutOffDeployment, signInAccount } from "./helpers";
 
 // Serial on purpose: later tests rely on state earlier ones create (a merged PR, a moved ticket).
 test.describe.configure({ mode: "serial" });
@@ -328,7 +328,14 @@ test("the case report downloads as Markdown", async ({ page }) => {
 });
 
 test("a model outage is explained, the message is kept, and the fault switches itself off", async ({ page }) => {
+  // Registered accounts use this installation, so the passwordless demo administrator may not inject faults
   await openAs(page, "admin", "/admin?tab=demo");
+  await expect(page.getByText(/demo administrator cannot change installation-wide settings/).first()).toBeVisible();
+  await expect(page.getByRole("switch", { name: "llm_down" })).toHaveCount(0);
+  const refused = await page.request.post("/api/admin/faults", { headers: { "X-User-Id": "admin" }, data: { name: "llm_down", enabled: true } });
+  expect(refused.status()).toBe(403);
+
+  await signInAccount(page, REGISTERED_ADMIN, "/admin?tab=demo");
   await page.getByRole("switch", { name: "llm_down" }).click();
   await expect(page.getByText(/switches itself off in/)).toBeVisible();
 
@@ -338,7 +345,7 @@ test("a model outage is explained, the message is kept, and the fault switches i
   await expect(page.getByText("Can the window be extended for consenting borrowers?")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("The last agent turn did not finish");
 
-  await openAs(page, "admin", "/admin?tab=demo");
+  await signInAccount(page, REGISTERED_ADMIN, "/admin?tab=demo");
   await page.getByRole("switch", { name: "llm_down" }).click();
   await expect(page.getByText(/switches itself off in/)).toHaveCount(0);
 });

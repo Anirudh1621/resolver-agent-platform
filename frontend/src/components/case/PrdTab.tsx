@@ -11,10 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Segmented, Select } from "@/components/ui/controls";
 import { Badge, Card, EmptyState, SectionLabel, Skeleton, type Tone } from "@/components/ui/primitives";
 import { api, downloadText } from "@/lib/api";
-import { humanize, relativeTime } from "@/lib/format";
+import { AGENT_OFF_NOTE as OFF, humanize, relativeTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { CaseDetail, Decision, PrdVersion } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
 
 const REQUIRED = ["problem_statement", "target_users", "goals_and_success_metrics", "proposed_solution", "acceptance_criteria"];
 const PRD_TONE: Record<string, Tone> = { draft: "neutral", in_review: "warning", approved: "success", needs_rework: "danger" };
@@ -23,7 +24,7 @@ const DECISION_TONE: Record<Decision["status"], Tone> = { agreed: "success", pro
 function DiffText({ before, after }: { before: string; after: string }) {
   const parts = useMemo(() => diffWords(before, after), [before, after]);
   return (
-    <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg">
+    <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg">
       {parts.map((p, i) => (
         <span key={i} className={cn(p.added && "rounded-sm bg-success/15 text-success", p.removed && "rounded-sm bg-danger/12 text-danger line-through")}>
           {p.value}
@@ -45,24 +46,24 @@ function Compare({ caseId, versions, current }: { caseId: number; versions: numb
   const keys = changed(a.data, b.data);
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-muted">
+      <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
         Compare <Select size="sm" value={from} onValueChange={setFrom} options={opts} className="w-[118px]" ariaLabel="Base version" />
         with <Select size="sm" value={to} onValueChange={setTo} options={opts} className="w-[118px]" ariaLabel="Target version" />
       </div>
       {(a.isLoading || b.isLoading) && <Skeleton className="h-40" />}
       {a.data && b.data && (keys.length ? keys.map((k) => (
         <Card key={k} className="p-3">
-          <h4 className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.05em] text-fg-subtle">{humanize(k)}</h4>
+          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-[0.05em] text-fg-subtle">{humanize(k)}</h4>
           <DiffText before={a.data.sections[k] ?? ""} after={b.data.sections[k] ?? ""} />
         </Card>
-      )) : <p className="text-[12.5px] text-fg-subtle">No section changes between these versions.</p>)}
-      {b.data?.change_note && <p className="text-[12px] text-fg-subtle">v{to} change note: “{b.data.change_note}” by {b.data.author}</p>}
+      )) : <p className="text-sm text-fg-subtle">No section changes between these versions.</p>)}
+      {b.data?.change_note && <p className="text-xs text-fg-subtle">v{to} change note: “{b.data.change_note}” by {b.data.author}</p>}
     </div>
   );
 }
 
 export function PrdTab({ detail }: { detail: CaseDetail }) {
-  const { userName } = useSession();
+  const { userName, publicMode } = useSession();
   const [view, setView] = useState<"document" | "compare" | "history">("document");
   const prd = detail.prd;
   const exportMd = useMutation({
@@ -73,7 +74,7 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
   if (!prd) {
     return (
       <EmptyState className="py-16" icon={<FileText />} title="No PRD for this case"
-        description="For new features and enhancements Resolver gathers requirements through conversation, writes a versioned PRD, detects conflicting stakeholder requirements and requests PM approval before creating tickets." />
+        description={`For new features and enhancements Resolver gathers requirements through conversation, writes a versioned PRD, detects conflicting stakeholder requirements and requests PM approval before creating tickets.${publicMode ? OFF : ""}`} />
     );
   }
   const filled = detail.prd_sections.filter((s) => prd.sections[s]?.trim());
@@ -86,25 +87,25 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
       <Card className="p-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <FileText className="size-4 text-accent" />
-          <span className="text-[13.5px] font-semibold">PRD · version {prd.version}</span>
+          <span className="text-base font-semibold">PRD · version {prd.version}</span>
           <Badge tone={PRD_TONE[prd.status] ?? "neutral"} dot>{humanize(prd.status)}</Badge>
-          <span className="text-[11.5px] text-fg-subtle">updated {relativeTime(prd.updated_at)}</span>
+          <span className="text-xs text-fg-subtle">updated {relativeTime(prd.updated_at)}</span>
           <Button size="sm" className="ml-auto" loading={exportMd.isPending} onClick={() => exportMd.mutate()}><Download /> Markdown</Button>
         </div>
         <div className="mt-3 flex flex-wrap gap-1">
           {REQUIRED.map((s) => {
             const ok = !!prd.sections[s]?.trim();
             return (
-              <span key={s} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
+              <span key={s} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-2xs",
                 ok ? "border-success/30 text-success" : "border-border text-fg-subtle")}>
                 {ok ? <CheckCircle2 className="size-3" /> : <Circle className="size-3" />}{humanize(s)}
               </span>
             );
           })}
         </div>
-        <p className="mt-2 text-[11.5px] text-fg-subtle">{filled.length} of {detail.prd_sections.length} sections written · required sections must be complete, numbers sourced and conflicts resolved before approval.</p>
+        <p className="mt-2 text-xs text-fg-subtle">{filled.length} of {detail.prd_sections.length} sections written · required sections must be complete, numbers sourced and conflicts resolved before approval.</p>
         {detail.prd_approval && (
-          <p className={cn("mt-2 rounded-md px-2.5 py-1.5 text-[12px]", detail.prd_approval.valid ? "bg-success/[0.07] text-success" : "bg-surface-2 text-fg-muted")}>
+          <p className={cn("mt-2 rounded-md px-2.5 py-1.5 text-xs", detail.prd_approval.valid ? "bg-success/[0.07] text-success" : "bg-surface-2 text-fg-muted")}>
             {detail.prd_approval.valid
               ? <>Engineering tickets allowed: {detail.prd_approval.reason}, and it covers exactly the current content.
                 {!!detail.prd_approval.open_items && <span className="text-warning"> {detail.prd_approval.open_items} item{detail.prd_approval.open_items === 1 ? " was" : "s were"} still open; see below.</span>}</>
@@ -145,7 +146,7 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
         <div className="space-y-4">
           {filled.map((s) => (
             <section key={s}>
-              <h3 className="mb-1 text-[12px] font-semibold uppercase tracking-[0.05em] text-fg-subtle">{humanize(s)}</h3>
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-[0.05em] text-fg-subtle">{humanize(s)}</h3>
               <Markdown>{prd.sections[s]}</Markdown>
             </section>
           ))}
@@ -153,11 +154,11 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
       )}
       {view === "compare" && (versions.length > 1
         ? <Compare caseId={detail.case.id} versions={versions} current={prd.version} />
-        : <p className="text-[12.5px] text-fg-subtle">Only one version exists so far.</p>)}
+        : <p className="text-sm text-fg-subtle">Only one version exists so far.</p>)}
       {view === "history" && (
         <ol className="space-y-2 border-l border-border pl-4">
           {[...detail.prd_versions].reverse().map((v) => (
-            <li key={v.version} className="relative text-[12.5px]">
+            <li key={v.version} className="relative text-sm">
               <span className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-accent" />
               <span className="font-medium text-fg">v{v.version}</span>
               <span className="text-fg-subtle"> · {userName(v.author)} · {relativeTime(v.created_at)}</span>
@@ -174,20 +175,20 @@ export function PrdTab({ detail }: { detail: CaseDetail }) {
             {detail.decisions.map((d) => (
               <div key={d.id} className={cn("rounded-md border border-border px-3 py-2", d.status === "superseded" && "opacity-60")}>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] text-fg-subtle">D-{d.id}</span>
-                  <span className="text-[12px] font-medium">{d.topic}</span>
+                  <span className="font-mono text-2xs text-fg-subtle">D-{d.id}</span>
+                  <span className="text-xs font-medium">{d.topic}</span>
                   <Badge tone={d.confirmation_asked_at && d.status === "proposed" ? "warning" : DECISION_TONE[d.status]} className="ml-auto">
                     {d.confirmation_asked_at && d.status === "proposed" ? "waiting for confirmation" : d.status}</Badge>
                 </div>
-                <p className={cn("mt-1 text-[12.5px] text-fg", d.status === "superseded" && "line-through")}>{d.statement}</p>
-                {d.quote && <p className="mt-0.5 text-[12px] text-fg-muted">In their words: “{d.quote}”</p>}
-                <p className="mt-0.5 text-[11px] text-fg-subtle">
+                <p className={cn("mt-1 text-sm text-fg", d.status === "superseded" && "line-through")}>{d.statement}</p>
+                {d.quote && <p className="mt-0.5 text-xs text-fg-muted">In their words: “{d.quote}”</p>}
+                <p className="mt-0.5 text-2xs text-fg-subtle">
                   from {userName(d.source_user)}{d.agreed_by ? ` · agreed by ${userName(d.agreed_by)}` : ""}{d.confirmed_via ? { message: " in a message", app: " with the Confirm button", arbitration: " as the ruling on a conflict" }[d.confirmed_via] : ""}{d.superseded_by ? ` · superseded by D-${d.superseded_by}` : ""}
                 </p>
               </div>
             ))}
           </div>
-        ) : <p className="flex items-center gap-1.5 text-[12.5px] text-fg-subtle"><ListChecks className="size-3.5" />No decisions recorded yet.</p>}
+        ) : <p className="flex items-center gap-1.5 text-sm text-fg-subtle"><ListChecks className="size-3.5" />No decisions recorded yet.</p>}
       </section>
 
       {detail.conflicts.some((c) => c.status === "resolved") && (

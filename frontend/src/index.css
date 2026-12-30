@@ -7,31 +7,32 @@
 /* Resolver design tokens. Neutral, low-chroma surfaces with one restrained accent ("iris");
    status hues are reserved for meaning (success, warning, danger, info) and never used decoratively. */
 :root {
-  --bg: #fafafa;
-  --bg-subtle: #f4f4f5;
+  /* Light: a quiet canvas, white cards, a slightly deeper sidebar. */
+  --bg: #f7f7f9;
+  --bg-subtle: #f2f2f5;
   --surface: #ffffff;
-  --surface-2: #f6f6f7;
-  --surface-3: #eeeef0;
-  --border: #e5e5e8;
-  --border-strong: #d4d4d9;
-  --fg: #0c0c10;
-  --fg-muted: #52525c;
-  --fg-subtle: #6b6b75; /* >= 4.5:1 on --surface, --bg and --surface-2 */
+  --surface-2: #f6f6f8;
+  --surface-3: #ececf0;
+  --border: #e4e4ea;
+  --border-strong: #d1d1da;
+  --fg: #0c0c12;
+  --fg-muted: #50505c;
+  --fg-subtle: #676773; /* >= 4.5:1 on every surface */
   /* Status hues are dark enough for 4.5:1 as text on their own 12-15% tint (chips) and under white text (buttons). */
-  --accent: #4646e7;
+  --accent: #4f43e0;
   --accent-fg: #ffffff;
-  --accent-soft: #ececfe;
+  --accent-soft: #eeecfd;
   --success: #126e35;
   --success-fg: #ffffff;
-  --warning: #9c4808;
-  --danger: #b5231b;
+  --warning: #9a4708;
+  --danger: #b3241c;
   --danger-fg: #ffffff;
-  --info: #036499;
-  --violet: #712aec;
-  --ring: #4646e7;
-  --shadow: 0 1px 2px rgb(16 16 24 / 0.04), 0 1px 1px rgb(16 16 24 / 0.03);
-  --shadow-lg: 0 12px 32px -8px rgb(16 16 24 / 0.16), 0 2px 6px rgb(16 16 24 / 0.06);
-  --chart-1: #4f4fe8;
+  --info: #03628f;
+  --violet: #6c2ae6;
+  --ring: #4f43e0;
+  --shadow: 0 1px 2px rgb(16 16 24 / 0.05), 0 1px 1px rgb(16 16 24 / 0.03);
+  --shadow-lg: 0 12px 32px -8px rgb(16 16 24 / 0.18), 0 2px 6px rgb(16 16 24 / 0.06);
+  --chart-1: #5548e6;
   --chart-2: #0ea5a4;
   --chart-3: #d97706;
   --chart-4: #db2777;
@@ -40,31 +41,32 @@
 }
 
 .dark {
-  --bg: #09090b;
-  --bg-subtle: #0d0d10;
-  --surface: #111114;
-  --surface-2: #17171b;
-  --surface-3: #1e1e23;
-  --border: #222228;
-  --border-strong: #2f2f37;
-  --fg: #ededf0;
-  --fg-muted: #a1a1ab;
-  --fg-subtle: #858590; /* >= 4.5:1 on --surface, --surface-2 and --surface-3 */
+  /* Dark: four distinguishable layers (canvas, sidebar, card, inner panel) instead of one black. */
+  --bg: #0b0b0e;
+  --bg-subtle: #0f0f13;
+  --surface: #141419;
+  --surface-2: #1a1a20;
+  --surface-3: #212128;
+  --border: #26262e;
+  --border-strong: #35353f;
+  --fg: #ededf1;
+  --fg-muted: #a8a8b3;
+  --fg-subtle: #8f8f9b; /* >= 4.5:1 on every surface */
   /* Bright hues on dark surfaces: text on a solid status fill is dark, not white. */
-  --accent: #8585ff;
+  --accent: #8f84ff;
   --accent-fg: #0b0b12;
-  --accent-soft: #1a1a33;
-  --success: #3fb96f;
+  --accent-soft: #1e1a3b;
+  --success: #45bd75;
   --success-fg: #0b0b12;
-  --warning: #e0a537;
-  --danger: #f0625c;
+  --warning: #e3a940;
+  --danger: #f26a63;
   --danger-fg: #0b0b12;
-  --info: #4fb0e6;
-  --violet: #a78bfa;
-  --ring: #8585ff;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
-  --chart-1: #7b7bff;
+  --info: #55b4e8;
+  --violet: #ab92fb;
+  --ring: #8f84ff;
+  --shadow: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 1px 2px rgb(0 0 0 / 0.45);
+  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --chart-1: #8f84ff;
   --chart-2: #2dd4bf;
   --chart-3: #f2b33d;
   --chart-4: #f472b6;
@@ -100,6 +102,25 @@
   --color-info: var(--info);
   --color-violet: var(--violet);
   --color-ring: var(--ring);
+  /* One type scale for the whole app (font size / line height). */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 21px;
+  --text-md: 15px;
+  --text-md--line-height: 22px;
+  --text-lg: 18px;
+  --text-lg--line-height: 26px;
+  --text-xl: 22px;
+  --text-xl--line-height: 30px;
+  --text-2xl: 28px;
+  --text-2xl--line-height: 36px;
+  --text-3xl: 36px;
+  --text-3xl--line-height: 42px;
   --font-sans: var(--font-sans-stack);
   --font-mono: var(--font-mono-stack);
   --shadow-soft: var(--shadow);

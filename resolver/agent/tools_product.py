@@ -380,8 +380,9 @@ def prd_open_items(case_id: int) -> dict:
             "missing_targets": _missing_targets(prd["sections"])}
 
 
-def _approver_names(role: str) -> str:
-    names = ", ".join(u["name"] for u in db.q("SELECT name FROM users WHERE role=? ORDER BY name", (role,)))
+def _approver_names(role: str, case: dict | None = None) -> str:
+    people = db.q("SELECT name, kind FROM users WHERE role=? ORDER BY name", (role,))
+    names = ", ".join(u["name"] for u in people if case is None or auth.same_side(case, u))
     return f"{names} ({claims.ROLE_NAMES.get(role, role)})" if names else claims.ROLE_NAMES.get(role, role)
 
 
@@ -472,7 +473,7 @@ def request_approval(ctx, kind, summary, approver_role=None, config_keys=None, c
                                   "requested_role": role, "summary": summary, "details": details, "created_at": db.now()})
     db.notify(f"role:{role}", f"Approval AP-{aid} ({kind}) requested on case #{ctx.case_id}: {summary[:150]}", ctx.case_id)
     event(ctx, f"Approval AP-{aid} ({kind}) requested from {role}.")
-    out = {"approval_id": aid, "approver_role": role, "sent_to": _approver_names(role),
+    out = {"approval_id": aid, "approver_role": role, "sent_to": _approver_names(role, db.get_case(ctx.case_id)),
            "note": "They were notified and get automatic reminders: do not send them another message about it."}
     disclosed = {k: details[k] for k in ("proposed_decisions", "open_questions", "missing_targets", "warnings") if details.get(k)}
     if disclosed:
@@ -576,7 +577,8 @@ def notify_stakeholder(ctx, recipient, message):
         if recipient[5:] not in ("pm", "engineer", "compliance", "admin"):
             raise ToolError("unknown role. Notify a staff role (pm, engineer, compliance, admin) or one user by id."
                             + (" Finance is asked through request_approval(kind='data_access')." if recipient == "role:finance" else ""))
-        reached = db.q("SELECT id, name FROM users WHERE role=?", (recipient[5:],))
+        here = db.get_case(ctx.case_id)
+        reached = [u for u in db.q("SELECT id, name, kind FROM users WHERE role=?", (recipient[5:],)) if auth.same_side(here, u)]
     elif not (target := auth.get_user(recipient)):
         raise ToolError(f"unknown user '{recipient}'")
     else:
@@ -592,7 +594,8 @@ def notify_stakeholder(ctx, recipient, message):
                             f"questions or update in your reply, not in a notification.")
     names = {u["name"].split()[0].lower() for u in reached}
     addressed = _GREETING.match(message)
-    everyone = {u["name"].split()[0].lower(): u["name"] for u in db.q("SELECT name FROM users")}
+    here = db.get_case(ctx.case_id)
+    everyone = {u["name"].split()[0].lower(): u["name"] for u in db.q("SELECT name, kind FROM users") if auth.same_side(here, u)}
     if addressed and addressed.group(1).lower() in everyone and addressed.group(1).lower() not in names:
         raise ToolError(f"not sent: the message is addressed to {everyone[addressed.group(1).lower()]}, but '{recipient}' reaches "
                         f"{', '.join(u['name'] for u in reached) or 'nobody'}. A message to one department never counts as "

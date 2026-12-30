@@ -32,6 +32,8 @@ def audience_may_see_case(current: dict, other: dict, users: dict | None = None)
     """May material from `other` appear where every viewer of `current` can read it?"""
     if other["id"] == current["id"]:
         return True
+    if auth.private_case(other) and not auth.private_case(current):
+        return False   # every demo persona may read a demo case, and none of them may read a registered person's case
     return all(auth.can_view_case(u, other) for u in viewers(current, users))
 
 
@@ -47,11 +49,11 @@ def knowledge_case_id(row: dict) -> int | None:
 
 
 def user_may_see_knowledge(user: dict, row: dict) -> bool:
-    if auth.staff(user):
-        return True
     cid = knowledge_case_id(row)
     if cid is None:
         return True
+    if auth.staff(user) and (not auth.is_persona(user) or cid < 0):
+        return True   # a persona on the staff still may not read what a registered person's case taught
     case = db.get_case(cid) if cid > 0 else None
     return bool(case and auth.can_view_case(user, case))
 

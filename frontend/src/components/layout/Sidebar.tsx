@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3, BookOpen, Check, ChevronsLeft, ChevronsRight, Inbox, KanbanSquare, LayoutDashboard, LogOut, Monitor, Moon,
-  Plus, Search, Settings, ShieldCheck, Sun, type LucideIcon,
+  Plus, Search, Settings, ShieldCheck, Sun, UserRound, type LucideIcon,
 } from "lucide-react";
-import { NavLink } from "react-router";
+import { NavLink, useNavigate } from "react-router";
 import { LogoMark } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +28,8 @@ interface NavItem {
 
 export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
   { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void; mobile?: boolean }) {
-  const { me, users, signIn, signOut, can } = useSession();
+  const { me, users, signIn, signOut, can, isPersona, publicMode } = useSession();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const shell = useShell();
   const live = useRealtimeStatus();
@@ -36,14 +37,20 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
   const approvals = useQuery({ queryKey: ["approvals"], queryFn: api.approvals, enabled: !!me });
   const active = (cases.data ?? []).filter((c) => !["resolved", "closed", "duplicate"].includes(c.status)).length;
 
-  const items: NavItem[] = [
-    { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-    { to: "/cases", label: "Cases", icon: Inbox, badge: active || undefined },
-    { to: "/approvals", label: "Approvals", icon: ShieldCheck, badge: approvals.data?.length || undefined },
-    { to: "/tickets", label: "Tickets", icon: KanbanSquare },
-    { to: "/knowledge", label: "Knowledge", icon: BookOpen },
-    { to: "/analytics", label: "Analytics", icon: BarChart3 },
-    ...(can("case.view_all") ? [{ to: "/admin", label: "Admin", icon: Settings }] : []),
+  // Grouped by what people do: their work, what the platform has learned, running it, and their own account.
+  const groups: { label: string; items: NavItem[] }[] = [
+    { label: "Workspace", items: [
+      { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+      { to: "/cases", label: "Cases", icon: Inbox, badge: active || undefined },
+      { to: "/approvals", label: "Approvals", icon: ShieldCheck, badge: approvals.data?.length || undefined },
+      { to: "/tickets", label: "Tickets", icon: KanbanSquare },
+    ] },
+    { label: "Insights", items: [
+      { to: "/knowledge", label: "Knowledge", icon: BookOpen },
+      { to: "/analytics", label: "Analytics", icon: BarChart3 },
+    ] },
+    ...(can("case.view_all") && !publicMode ? [{ label: "Manage", items: [{ to: "/admin", label: "Admin", icon: Settings }] }] : []),
+    { label: "You", items: [{ to: "/account", label: "Account", icon: UserRound }] },
   ];
 
   const themes: { value: ThemeChoice; label: string; icon: LucideIcon }[] = [
@@ -58,7 +65,7 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
       <div className={cn("flex h-12 items-center px-3", collapsed && !mobile ? "justify-center" : "justify-between")}>
         <NavLink to="/" className="flex items-center gap-2.5 rounded-md outline-none" onClick={onNavigate} aria-label="Resolver home">
           <LogoMark size={24} />
-          {(!collapsed || mobile) && <span className="text-[14.5px] font-semibold tracking-[-0.02em]">Resolver</span>}
+          {(!collapsed || mobile) && <span className="text-md font-semibold tracking-[-0.02em]">Resolver</span>}
         </NavLink>
         {!mobile && !collapsed && (
           <Tooltip content="Collapse sidebar" side="right">
@@ -89,7 +96,7 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
               </Button>
             )}
             <button onClick={() => { shell.openPalette(); onNavigate?.(); }}
-              className="flex h-8 w-full items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-[13px] text-fg-subtle shadow-soft hover:border-border-strong">
+              className="flex h-8 w-full items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-sm text-fg-subtle shadow-soft hover:border-border-strong">
               <Search className="size-[15px]" />
               <span className="flex-1 text-left">Search…</span>
               <Kbd>Ctrl</Kbd><Kbd>K</Kbd>
@@ -98,20 +105,28 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
         )}
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-1" aria-label="Main">
-        {items.map((item) => {
+      <nav className="flex-1 overflow-y-auto px-2 py-1" aria-label="Main">
+        {groups.map((group, gi) => (
+          <div key={group.label} className={cn(gi > 0 && "mt-4")} role="group" aria-label={group.label}>
+            {collapsed && !mobile
+              ? gi > 0 && <div className="mx-auto mb-3 h-px w-6 bg-border" aria-hidden />
+              : <div className="mb-1 px-2.5 text-2xs font-semibold uppercase tracking-[0.08em] text-fg-subtle">{group.label}</div>}
+            <div className="space-y-0.5">
+        {group.items.map((item) => {
           const link = (
             <NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate}
+              aria-label={collapsed && !mobile ? (item.badge != null ? `${item.label} (${item.badge})` : item.label) : undefined}
               className={({ isActive }) => cn(
-                "group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium transition-colors",
+                "group relative flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium transition-colors",
                 collapsed && !mobile && "justify-center px-0",
-                isActive ? "bg-surface-3 text-fg" : "text-fg-muted hover:bg-surface-2 hover:text-fg")}>
+                isActive ? "bg-surface-3 text-fg before:absolute before:left-0 before:top-2 before:h-4 before:w-[3px] before:rounded-r-full before:bg-accent"
+                  : "text-fg-muted hover:bg-surface-2 hover:text-fg")}>
               {({ isActive }) => (
                 <>
                   <item.icon className={cn("size-[16px] shrink-0", isActive ? "text-accent" : "text-fg-subtle group-hover:text-fg-muted")} />
                   {(!collapsed || mobile) && <span className="flex-1 truncate">{item.label}</span>}
                   {(!collapsed || mobile) && item.badge != null && (
-                    <span className="rounded bg-surface-3 px-1.5 text-[11px] tabular-nums text-fg-muted group-hover:bg-surface">{item.badge}</span>
+                    <span className="rounded bg-surface-3 px-1.5 text-2xs tabular-nums text-fg-muted group-hover:bg-surface">{item.badge}</span>
                   )}
                 </>
               )}
@@ -119,6 +134,9 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
           );
           return collapsed && !mobile ? <Tooltip key={item.to} content={item.label} side="right">{link}</Tooltip> : link;
         })}
+            </div>
+          </div>
+        ))}
       </nav>
 
       <div className="border-t border-border p-2">
@@ -141,24 +159,31 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
               </span>
               {(!collapsed || mobile) && (
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-fg">{me?.name ?? "…"}</span>
-                  <span className="block truncate text-[11.5px] text-fg-subtle">{me ? ROLE_LABEL[me.role] : ""}</span>
+                  <span className="block truncate text-sm font-medium text-fg">{me?.name ?? "…"}</span>
+                  <span className="block truncate text-xs text-fg-subtle">{me ? `${isPersona ? "Guest · " : ""}${ROLE_LABEL[me.role]}` : ""}</span>
                 </span>
               )}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="w-[260px]">
-            <DropdownMenuLabel>Switch persona</DropdownMenuLabel>
-            {users.map((u) => (
+            {isPersona && (
+              <div className="mx-1 mb-1 rounded-md bg-surface-2 px-2.5 py-2 text-xs text-fg-muted">
+                Guest session with a demo persona. Sign out to use a registered account.
+              </div>
+            )}
+            {isPersona && <DropdownMenuLabel>Switch persona</DropdownMenuLabel>}
+            {isPersona && users.filter((u) => (u.kind ?? "demo") === "demo").map((u) => (
               <DropdownMenuItem key={u.id} onSelect={() => u.id !== me?.id && signIn(u.id)}>
                 <Avatar name={u.name} id={u.id} size={20} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{u.name}</span>
-                  <span className="block truncate text-[11px] text-fg-subtle">{u.title}</span>
+                  <span className="block truncate text-2xs text-fg-subtle">{u.title}</span>
                 </span>
                 {u.id === me?.id && <Check className="!text-accent" />}
               </DropdownMenuItem>
             ))}
+            {isPersona && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={() => { navigate("/account"); onNavigate?.(); }}><UserRound /> Account</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>Theme</DropdownMenuLabel>
             {themes.map((t) => (

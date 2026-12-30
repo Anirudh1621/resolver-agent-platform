@@ -61,7 +61,7 @@ function DuplicateDecision({ caseId, other, refused }: { caseId: number; other: 
 }
 
 export function OverviewTab({ detail }: { detail: CaseDetail }) {
-  const { userName, users, can } = useSession();
+  const { userName, users, can, publicMode } = useSession();
   const qc = useQueryClient();
   const c = detail.case;
   const solved = c.status === "resolved" || !!c.confirmed_by;
@@ -108,33 +108,33 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           <Card className="p-3.5">
             <div className="flex items-center justify-between gap-2">
               <CategoryBadge category={cls.category} />
-              <span className="text-[12px] text-fg-subtle">by {cls.by === "agent" ? "Resolver" : userName(cls.by)} · {relativeTime(cls.at)}</span>
+              <span className="text-xs text-fg-subtle">by {cls.by === "agent" ? "Resolver" : userName(cls.by)} · {relativeTime(cls.at)}</span>
             </div>
             <div className="mt-3 flex items-center gap-2.5">
               <Meter value={conf} tone={confTone} className="flex-1" label="Classification confidence" />
-              <span className="w-10 text-right text-[12px] font-medium tabular-nums text-fg">{pct(conf)}</span>
+              <span className="w-10 text-right text-xs font-medium tabular-nums text-fg">{pct(conf)}</span>
             </div>
             {conf < 0.6 && cls.category !== "unclear" && (
-              <p className="mt-2 flex items-center gap-1.5 text-[12px] text-warning">
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
                 <AlertTriangle className="size-3.5" /> Low confidence: code changes are blocked until the evidence is stronger (60%).
               </p>
             )}
-            {cls.rationale && <p className="mt-3 text-[13px] leading-relaxed text-fg">{cls.rationale}</p>}
+            {cls.rationale && <p className="mt-3 text-sm leading-relaxed text-fg">{cls.rationale}</p>}
             {!!cls.evidence?.length && (
               <ul className="mt-2 space-y-1">
                 {cls.evidence.map((e, i) => (
-                  <li key={i} className="flex gap-2 text-[12.5px] text-fg-muted"><span className="mt-[7px] size-1 shrink-0 rounded-full bg-fg-subtle" />{e}</li>
+                  <li key={i} className="flex gap-2 text-sm text-fg-muted"><span className="mt-[7px] size-1 shrink-0 rounded-full bg-fg-subtle" />{e}</li>
                 ))}
               </ul>
             )}
             {history.length > 1 && (
               <details className="group mt-3">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[12px] font-medium text-fg-muted hover:text-fg">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-fg-muted hover:text-fg">
                   <History className="size-3.5" /> Classification history ({history.length})
                 </summary>
                 <ol className="mt-2 space-y-2 border-l border-border pl-3">
                   {history.map((h, i) => (
-                    <li key={i} className="text-[12px]">
+                    <li key={i} className="text-xs">
                       <div className="flex items-center gap-1.5">
                         <CategoryBadge category={h.category} />
                         <span className="text-fg-subtle">{pct(h.confidence)} · {h.by === "agent" ? "Resolver" : userName(h.by)} · {relativeTime(h.at)}</span>
@@ -146,19 +146,19 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
               </details>
             )}
           </Card>
-        ) : <p className="text-[12.5px] text-fg-subtle">Not classified yet. Resolver classifies once it has enough evidence.</p>}
+        ) : <p className="text-sm text-fg-subtle">{publicMode ? "Not classified. Automatic classification is switched off on this public demo." : "Not classified yet. Resolver classifies once it has enough evidence."}</p>}
       </section>
 
       {c.summary && (
         <section>
           <SectionLabel>Current understanding</SectionLabel>
-          <p className="text-[13px] leading-relaxed text-fg">{c.summary}</p>
+          <p className="text-sm leading-relaxed text-fg">{c.summary}</p>
         </section>
       )}
       {answer && (
         <section>
           <SectionLabel>{solved ? "Resolution" : "Answer (not confirmed)"}</SectionLabel>
-          <p className={cn("whitespace-pre-line break-words rounded-md border p-3 text-[13px] leading-relaxed text-fg", solved ? "border-success/25 bg-success/[0.06]" : "border-border bg-surface")}>{answer}</p>
+          <p className={cn("whitespace-pre-line break-words rounded-md border p-3 text-sm leading-relaxed text-fg", solved ? "border-success/25 bg-success/[0.06]" : "border-border bg-surface")}>{answer}</p>
         </section>
       )}
 
@@ -169,18 +169,18 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           <div className="overflow-hidden rounded-lg border border-border">
             {facts.map(([k, f]) => (
               <div key={k} className="border-b border-border/70 px-3 py-2 last:border-0">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-mono text-[11.5px] text-fg-muted">{k}</span>
-                  <Badge className="max-w-[45%] truncate">{f.source}</Badge>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                  <span className="font-mono text-xs text-fg-muted [overflow-wrap:anywhere]">{k}</span>
+                  <span className="text-xs text-fg-subtle">source: {f.source}</span>
                 </div>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-fg">{f.value}</p>
+                <p className="mt-1 text-sm leading-relaxed text-fg [overflow-wrap:anywhere]">{f.value}</p>
                 {!!f.previous?.length && (
-                  <p className="mt-1 text-[11.5px] text-fg-subtle line-through decoration-fg-subtle/50">was: {f.previous[f.previous.length - 1].value}</p>
+                  <p className="mt-1 text-xs text-fg-subtle line-through decoration-fg-subtle/50">was: {f.previous[f.previous.length - 1].value}</p>
                 )}
               </div>
             ))}
           </div>
-        ) : <p className="text-[12.5px] text-fg-subtle">Nothing recorded yet.</p>}
+        ) : <p className="text-sm text-fg-subtle">Nothing recorded yet.</p>}
       </section>
 
       {!!c.open_questions.length && (
@@ -188,7 +188,7 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           <SectionLabel>Open questions</SectionLabel>
           <ul className="space-y-1.5">
             {c.open_questions.map((q) => (
-              <li key={q} className="flex gap-2 text-[12.5px] text-fg"><CircleHelp className="mt-0.5 size-3.5 shrink-0 text-info" />{q}</li>
+              <li key={q} className="flex gap-2 text-sm text-fg"><CircleHelp className="mt-0.5 size-3.5 shrink-0 text-info" />{q}</li>
             ))}
           </ul>
         </section>
@@ -197,7 +197,7 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
       {!!(detail.duplicate_check?.open.length || detail.duplicate_check?.dismissed.length) && (
         <section>
           <SectionLabel>Duplicate check</SectionLabel>
-          <div className="space-y-1.5 text-[12.5px]">
+          <div className="space-y-1.5 text-sm">
             {detail.duplicate_check.open.map((d) => (
               <div key={d.id} className="rounded-md border border-warning/40 bg-warning/[0.06] px-3 py-2 text-fg">
                 <Badge tone="warning">Not answered</Badge> Very similar to <Link to={`/cases/${d.id}`} className="text-accent underline underline-offset-2">#{d.id} {d.title}</Link>.
@@ -227,14 +227,14 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           <div className="space-y-1.5">
             {detail.similar_cases.map((s) => (
               <Link key={s.case_id} to={`/cases/${s.case_id}`} className="block rounded-md border border-border p-2.5 hover:border-border-strong hover:bg-surface-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11.5px] text-fg-subtle">#{s.case_id}</span>
-                  <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{s.title}</span>
+                <div className="flex items-start gap-1.5">
+                  <span className="mt-px font-mono text-xs text-fg-subtle">#{s.case_id}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{s.title}</span>
                   {s.likely_duplicate && <Badge tone="warning"><Copy className="size-3" /> Likely duplicate</Badge>}
                 </div>
-                <div className="mt-1.5 flex items-center gap-1.5">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <StatusBadge status={s.status} />
-                  <span className="text-[11.5px] text-fg-subtle">similarity {pct(s.score)} · {s.matched_terms.slice(0, 4).join(", ")}</span>
+                  <span className="text-xs text-fg-subtle">similarity {pct(s.score)} · {s.matched_terms.slice(0, 4).join(", ")}</span>
                 </div>
               </Link>
             ))}
@@ -246,13 +246,13 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
         <SectionLabel>Participants</SectionLabel>
         <div className="flex flex-wrap gap-1.5">
           {c.participants.map((p) => (
-            <span key={p} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-2 py-0.5 pl-0.5 pr-2.5 text-[12px]">
+            <span key={p} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-2 py-0.5 pl-0.5 pr-2.5 text-xs">
               <Avatar name={userName(p)} id={p} size={20} />{userName(p)}
               {p === c.requester_id && <span className="text-fg-subtle">· requester</span>}
             </span>
           ))}
         </div>
-        {can("case.view_all") && candidates.length > 0 && (
+        {can("case.view_all") && !publicMode && candidates.length > 0 && (
           <div className="mt-2 flex gap-2">
             <Select size="sm" value={participant} onValueChange={setParticipant} placeholder="Loop in a stakeholder…" className="flex-1"
               ariaLabel="Add participant" options={candidates.map((u) => ({ value: u.id, label: `${u.name} · ${u.title}` }))} />
@@ -263,6 +263,7 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
 
       <section>
         <SectionLabel>Teach the agent</SectionLabel>
+        {publicMode ? <p className="text-sm text-fg-subtle">Feedback is switched off on this public demo.</p> : (
         <Card className="space-y-3 p-3.5">
           <div>
             <Label>Is the classification right?</Label>
@@ -281,23 +282,24 @@ export function OverviewTab({ detail }: { detail: CaseDetail }) {
           {!!detail.feedback.length && (
             <ul className="space-y-1 border-t border-border pt-2">
               {detail.feedback.map((f) => (
-                <li key={f.id} className="text-[12px] text-fg-muted">
+                <li key={f.id} className="text-xs text-fg-muted">
                   <b className="font-medium text-fg">{userName(f.user_id)}</b>: {f.target} {f.verdict}{f.correction ? ` → ${f.correction}` : ""}{f.comment ? ` · “${f.comment}”` : ""}
                 </li>
               ))}
             </ul>
           )}
         </Card>
+        )}
       </section>
 
       <section>
         <SectionLabel>Cost and effort</SectionLabel>
-        <div className="grid grid-cols-2 gap-2 text-[12px]">
+        <div className="grid grid-cols-2 gap-2 text-xs">
           {[
             ["Model calls", `${detail.metrics.llm.calls}${detail.metrics.llm.failed_calls ? ` (${detail.metrics.llm.failed_calls} failed)` : ""}`],
             ["Tokens in / out", `${compact(detail.metrics.llm.prompt_tokens)} / ${compact(detail.metrics.llm.completion_tokens)}`],
             ["Turns · tool calls", `${detail.metrics.agent.turns} · ${detail.metrics.agent.tool_calls}`],
-            ["Latency p50 / p95", `${ms(detail.metrics.llm.latency_ms_p50)} / ${ms(detail.metrics.llm.latency_ms_p95)}`],
+            ["Latency p50 / p95", detail.metrics.llm.calls ? `${ms(detail.metrics.llm.latency_ms_p50)} / ${ms(detail.metrics.llm.latency_ms_p95)}` : "no model calls"],
           ].map(([k, v]) => (
             <div key={k} className="rounded-md border border-border bg-surface-2/50 px-2.5 py-2">
               <p className="text-fg-subtle">{k}</p>

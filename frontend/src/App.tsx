@@ -19,6 +19,7 @@ const Tickets = lazy(() => import("@/pages/Tickets"));
 const Knowledge = lazy(() => import("@/pages/Knowledge"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
 const Admin = lazy(() => import("@/pages/Admin"));
+const Account = lazy(() => import("@/pages/Account"));
 
 function PageFallback() {
   return (
@@ -41,11 +42,11 @@ function Splash() {
   );
 }
 
-/** Signed out: the persona picker. Signed in: the app. Deep links survive sign-in because the URL is untouched. */
+/** Signed out: sign-in, registration and the demo personas. Signed in: the app. Deep links survive sign-in because the URL is untouched. */
 function Root() {
-  const { userId, me, meLoading } = useSession();
-  if (!userId) return <SignIn />;
-  if (meLoading || !me) return <Splash />;
+  const { me, meLoading } = useSession();
+  if (meLoading) return <Splash />;
+  if (!me) return <SignIn />;
   return <AppShell />;
 }
 
@@ -61,16 +62,17 @@ const router = createBrowserRouter([
       { path: "knowledge", element: page(<Knowledge />) },
       { path: "analytics", element: page(<Analytics />) },
       { path: "admin", element: page(<Admin />) },
+      { path: "account", element: page(<Account />) },
       { path: "*", element: <NotFound /> },
     ],
   },
 ]);
 
 export default function App() {
-  const { userId } = useSession();
+  const { userId, isPersona } = useSession();
   const { resolved } = useTheme();
   return (
-    <RealtimeProvider userId={userId}>
+    <RealtimeProvider userId={userId} persona={isPersona}>
       <TooltipProvider delayDuration={300}>
         <RouterProvider router={router} />
         <Toaster theme={resolved} position="bottom-right" closeButton

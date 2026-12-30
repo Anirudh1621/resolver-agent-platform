@@ -7,10 +7,38 @@ export interface User {
   name: string;
   role: Role;
   title: string;
+  /** "demo": a seeded persona anyone may pick; "account": a registered person who signs in */
+  kind?: "demo" | "account";
+  department?: string;
 }
 
 export interface Me extends User {
   permissions: string[];
+  /** Installation-wide permissions a demo persona may not use while registered accounts exist (enforced by the server). */
+  locked_permissions?: string[];
+  email?: string | null;
+  created_at?: string | null;
+}
+
+export interface AuthConfig {
+  registration: boolean;
+  demo_personas: boolean;
+  public_mode: boolean;
+  password_min: number;
+  /** false: no email service and no local reset links, so there is no password recovery */
+  password_reset: boolean;
+  password_reset_note: string | null;
+}
+
+export interface Account {
+  id: string;
+  name: string;
+  title: string;
+  department: string;
+  role: Role;
+  email: string;
+  disabled: number;
+  created_at: string;
 }
 
 export type Category = "bug" | "new_feature" | "enhancement" | "config_or_operational" | "duplicate" | "unclear";

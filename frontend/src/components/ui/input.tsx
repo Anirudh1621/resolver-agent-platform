@@ -2,7 +2,7 @@ import { forwardRef, type InputHTMLAttributes, type TextareaHTMLAttributes } fro
 import { cn } from "@/lib/utils";
 
 const field =
-  "w-full rounded-md border border-border bg-surface text-[13px] text-fg placeholder:text-fg-subtle shadow-soft " +
+  "w-full rounded-md border border-border bg-surface text-sm text-fg placeholder:text-fg-subtle shadow-soft " +
   "transition-[border-color,box-shadow] focus:outline-none focus:border-accent/60 focus:ring-[3px] focus:ring-accent/15 " +
   "disabled:opacity-60";
 
@@ -20,7 +20,7 @@ Textarea.displayName = "Textarea";
 
 export function Label({ children, htmlFor, className }: { children: React.ReactNode; htmlFor?: string; className?: string }) {
   return (
-    <label htmlFor={htmlFor} className={cn("mb-1.5 block text-[12px] font-medium text-fg-muted", className)}>
+    <label htmlFor={htmlFor} className={cn("mb-1.5 block text-sm font-medium text-fg", className)}>
       {children}
     </label>
   );

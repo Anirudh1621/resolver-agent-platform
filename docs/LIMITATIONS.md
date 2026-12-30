@@ -2,7 +2,7 @@
 
 ## Status of verification (29 December 2026)
 - **Verified on the development machine, without a model:**
-  - The backend: 1,874 tests pass on Windows (Python 3.14), with no expected failures and nothing skipped (the version before
+  - The backend: 1,902 tests pass on Windows (Python 3.14), with no expected failures and nothing skipped (the version before
     the last corrections also passed on Linux, Python 3.12, in CI); the 13 tests of the sample service pass; rescoring the
     recorded runs gives exactly the recorded scores.
   - The web app: type checks of the app and the browser tests, the production build, 37 browser flows and 40 accessibility
@@ -108,9 +108,16 @@
   subtler contradictions. The audit log keeps rejected drafts.
 
 ## Engineering
-- **Authentication** is a persona picker (the `X-User-Id` header).
-  - Authorisation is enforced on every request and covered for every role by tests, but anyone can claim to be any user.
-  - Replace `auth.current_user` with SSO/JWT before real use.
+- **Authentication:** registered accounts sign in with email and password (scrypt hashes, HttpOnly session cookies, a
+  header check against cross-site requests, a pause after repeated failures). Not included:
+  - Google or other single sign-on, email verification and two-factor sign-in.
+  - Sending email. Without it there is no password recovery: the sign-in screen says so. For local development only,
+    `PASSWORD_RESET_LOG_LINKS=true` writes reset links to the server log; public mode always switches that off.
+  - The demo personas need no password, so none of them, the demo administrator included, can see or change a
+    registered person's account, cases or details, or have them quoted by the agent. Only a registered administrator
+    manages accounts. Once any account exists, the demo administrator also loses the installation-wide controls
+    (the model, fault injection, the follow-up sweep, the sample-service reset); without accounts it keeps them for a
+    self-contained demo. Set `DEMO_PERSONAS=false` where real people have accounts and guests are not wanted at all.
 - **Single process:** SQLite, an in-process thread pool, and an in-process follow-up and retry worker.
   - Running several instances needs Postgres, a shared queue and distributed locks.
   - With `BACKGROUND_WORKERS=false`, failed turns are retried only by the Retry button.
@@ -123,10 +130,11 @@
   That contains accidents, not attacks: the code runs as the same OS user, so it could read anything that user can read,
   including `.env`. **Run the full workflow only on a machine you trust, with a model key you can revoke.** Public mode
   refuses to run user- or model-written code; only the built-in examples' fixed setup script runs, on an empty database. Use a container or VM per run for untrusted repositories.
-- **Public mode** is read-only by design: visitors can browse the labelled examples but cannot raise a request or watch
-  the agent work. It uses its own database under `data/public-demo` and shows only example cases, so it cannot expose
-  an existing installation's work. That is the price of not running model-written code, live agent turns or spending a quota for anonymous visitors.
-- **Rate limits and budgets** are in-process. The per-user write limit uses the `X-User-Id` header (or the IP address),
+- **Public mode** is read-only for the demo personas: visitors browse the labelled examples but cannot watch the agent
+  work. A visitor may create an account and save their own requests, which only they can see, but the agent never answers
+  them there. It uses its own database under `data/public-demo`, so it cannot expose an existing installation's work. On
+  a free host without a persistent disk, accounts and their requests are deleted when the server restarts. That is the price of not running model-written code, live agent turns or spending a quota for anonymous visitors.
+- **Rate limits and budgets** are in-process. The per-user write limit uses the `X-User-Id` header of a persona (otherwise the IP address),
   which a client can change, so it limits honest overuse rather than a determined attacker.
 - **Retrieval** is keyword-based (BM25) unless `EMBEDDINGS_ENABLED=true`.
   - Without embeddings, paraphrases that share no words may be missed.

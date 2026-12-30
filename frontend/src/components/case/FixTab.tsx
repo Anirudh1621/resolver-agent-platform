@@ -10,10 +10,11 @@ import { Segmented } from "@/components/ui/controls";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, EmptyState, SectionLabel, type Tone } from "@/components/ui/primitives";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { AGENT_OFF_NOTE as OFF, relativeTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import type { CaseDetail, FixAttempt, PullRequest, Verification } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
 
 const TEST_TONE: Record<string, Tone> = { passed: "success", failed: "danger", error: "danger", not_run: "neutral" };
 
@@ -49,13 +50,13 @@ function VerificationPanel({ v }: { v: Verification }) {
   const changed = (v.mismatches ?? []).filter((m) => m.request);
   return (
     <div className="space-y-2 rounded-md border border-border bg-surface-2/40 p-2.5">
-      <p className="text-[12px] text-fg-muted">
-        Checked {v.complaint ? <>the reported request <code className="font-mono text-[11.5px]">{v.complaint.path}</code> </> : null}
+      <p className="text-xs text-fg-muted">
+        Checked {v.complaint ? <>the reported request <code className="font-mono text-xs">{v.complaint.path}</code> </> : null}
         against an independent reference on a throwaway copy of the data ({v.verifier.replaceAll("_", " ")}, verification #{v.id}, {relativeTime(v.created_at)}).
       </p>
       {passes.length > 0 && (
         <div className="overflow-x-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" tabIndex={0} role="region" aria-label={`Verification coverage for verification #${v.id}`}>
-          <table className="w-full min-w-[340px] text-left text-[12px]">
+          <table className="w-full min-w-[340px] text-left text-xs">
             <caption className="sr-only">Verification coverage</caption>
             <thead className="text-fg-subtle"><tr><th className="py-1 pr-2 font-medium">Check</th><th className="py-1 pr-2 font-medium">Days</th>
               <th className="py-1 pr-2 font-medium">Day × portfolio</th><th className="py-1 font-medium">Differences</th></tr></thead>
@@ -82,8 +83,8 @@ function VerificationPanel({ v }: { v: Verification }) {
       )}
       {diffs.length > 0 && (
         <div>
-          <p className="mb-1 text-[11.5px] font-medium text-fg">Remaining differences (examples)</p>
-          <ul className="space-y-0.5 font-mono text-[11.5px] text-fg-muted">
+          <p className="mb-1 text-xs font-medium text-fg">Remaining differences (examples)</p>
+          <ul className="space-y-0.5 font-mono text-xs text-fg-muted">
             {diffs.slice(0, 6).map((m, i) => (
               <li key={i}>{m.date} · {m.portfolio}{m.pass ? ` · ${m.pass}` : ""} · {m.field}:{" "}
                 <span className="whitespace-nowrap">expected {fmt(m.expected)},</span>{" "}
@@ -92,9 +93,9 @@ function VerificationPanel({ v }: { v: Verification }) {
           </ul>
         </div>
       )}
-      {changed.length > 0 && <p className="text-[12px] text-danger">Changed unrelated behaviour: {changed.map((m) => m.request).join(", ")}</p>}
-      {v.status === "unsupported" && <p className="text-[12px] text-warning">{v.summary} A person must verify this outcome, so no repair request can be opened automatically.</p>}
-      {v.status === "error" && <p className="text-[12px] text-danger">{v.summary}</p>}
+      {changed.length > 0 && <p className="text-xs text-danger">Changed unrelated behaviour: {changed.map((m) => m.request).join(", ")}</p>}
+      {v.status === "unsupported" && <p className="text-xs text-warning">{v.summary} A person must verify this outcome, so no repair request can be opened automatically.</p>}
+      {v.status === "error" && <p className="text-xs text-danger">{v.summary}</p>}
     </div>
   );
 }
@@ -109,9 +110,9 @@ function Diagnostics({ a }: { a: FixAttempt }) {
   const d = a.diagnostic?.status ? a.diagnostic : null;
   return (
     <>
-      {a.failure?.kind && <p className="text-[12px] text-fg-muted"><span className="font-medium text-fg">{FAILURE[a.failure.kind] ?? FAILURE.unknown}:</span> {a.failure.detail}</p>}
+      {a.failure?.kind && <p className="text-xs text-fg-muted"><span className="font-medium text-fg">{FAILURE[a.failure.kind] ?? FAILURE.unknown}:</span> {a.failure.detail}</p>}
       {d && (
-        <div className="rounded-md border border-warning/40 bg-warning/[0.06] px-2.5 py-2 text-[12px]" role="note" aria-label="Diagnostic, not verified">
+        <div className="rounded-md border border-warning/40 bg-warning/[0.06] px-2.5 py-2 text-xs" role="note" aria-label="Diagnostic, not verified">
           <p className="flex items-center gap-1.5 font-medium text-fg"><Microscope className="size-3.5 text-warning" />
             {d.status === "matches" ? "Promising but unverified: this code matches the reference" : d.status === "differs" ? "Unverified: this code still differs from the reference" : "Unverified: the comparison could not run"}</p>
           {d.summary && <p className="mt-0.5 text-fg-muted">{d.summary}</p>}
@@ -119,7 +120,7 @@ function Diagnostics({ a }: { a: FixAttempt }) {
         </div>
       )}
       {!!a.corrections?.length && (
-        <details className="text-[12px]">
+        <details className="text-xs">
           <summary className="cursor-pointer text-fg-muted hover:text-fg"><FlaskRound className="mr-1 inline size-3.5" />The agent corrected its own test {a.corrections.length === 1 ? "once" : `${a.corrections.length} times`} (the service code did not change)</summary>
           {a.corrections.map((c, i) => (
             <div key={i} className="mt-2 space-y-1.5">
@@ -148,12 +149,12 @@ function Evidence({ a }: { a: FixAttempt }) {
       </div>
       {a.verification && <VerificationPanel v={a.verification} />}
       {a.gate && (a.gate.ok
-        ? <p className="flex items-center gap-1.5 text-[12px] text-success"><ShieldCheck className="size-3.5" /> All checks hold for this exact code and data: a repair request may be opened for human review.</p>
+        ? <p className="flex items-center gap-1.5 text-xs text-success"><ShieldCheck className="size-3.5" /> All checks hold for this exact code and data: a repair request may be opened for human review.</p>
         : a.test_status !== "not_run" && (
-          <p className="flex items-start gap-1.5 text-[12px] text-fg-muted"><Ban className="mt-0.5 size-3.5 shrink-0 text-danger" />
+          <p className="flex items-start gap-1.5 text-xs text-fg-muted"><Ban className="mt-0.5 size-3.5 shrink-0 text-danger" />
             <span><span className="font-medium text-fg">Repair request blocked:</span> {a.gate.reason}</span></p>
         ))}
-      {a.regression?.detail && a.regression.status !== "not_run" && <p className="text-[11.5px] text-fg-subtle">Regression test: {a.regression.detail}</p>}
+      {a.regression?.detail && a.regression.status !== "not_run" && <p className="text-xs text-fg-subtle">Regression test: {a.regression.detail}</p>}
     </div>
   );
 }
@@ -169,12 +170,12 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
     <Card className={cn("overflow-hidden", isLatest && "border-border-strong")}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-2.5">
         <GitBranch className="size-4 text-fg-subtle" />
-        <span className="text-[13px] font-semibold">Attempt {a.attempt_no}</span>
+        <span className="text-sm font-semibold">Attempt {a.attempt_no}</span>
         {a.gate?.ok && <Badge tone="success" dot>Verified</Badge>}
         {a.base_attempt_id && <Badge>builds on attempt {baseNo ?? "?"}</Badge>}
-        <span className="ml-auto text-[11.5px] text-fg-subtle">{relativeTime(a.created_at)} · isolated workspace</span>
+        <span className="ml-auto text-xs text-fg-subtle">{relativeTime(a.created_at)} · isolated workspace</span>
       </div>
-      <div className="space-y-2 px-3.5 py-3 text-[12.5px]">
+      <div className="space-y-2 px-3.5 py-3 text-sm">
         {a.staff_only ? (
           <p className="text-fg-muted" data-testid="attempt-status">{a.status_text}</p>
         ) : (<>
@@ -188,7 +189,7 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
             <span className={cn("flex items-center gap-1", t.failed + t.errors ? "text-danger" : "text-fg-subtle")}>
               <XCircle className="size-3.5" />{t.failed + t.errors} failed
             </span>
-            {t.failing.slice(0, 3).map((f) => <span key={f} className="truncate font-mono text-[11px] text-danger">{f}</span>)}
+            {t.failing.slice(0, 3).map((f) => <span key={f} className="truncate font-mono text-2xs text-danger">{f}</span>)}
           </div>
         )}
         <Evidence a={a} />
@@ -201,7 +202,7 @@ function Attempt({ a, isLatest, baseNo }: { a: FixAttempt; isLatest: boolean; ba
         ]} />
         {view === "diff" ? <DiffViewer diff={a.diff} />
           : a.test_output ? <CodeBlock code={a.test_output} language="bash" title="pytest output" maxHeight={380} />
-            : <p className="text-[12.5px] text-fg-subtle">Tests have not run for this attempt.</p>}
+            : <p className="text-sm text-fg-subtle">Tests have not run for this attempt.</p>}
       </div>}
     </Card>
   );
@@ -236,12 +237,12 @@ function LiveCheck({ pr, detail, latest }: { pr: PullRequest; detail: CaseDetail
   const shown = LIVE[status ?? "pending"] ?? LIVE.pending;
   const mayRun = latest && !finished && can("approve:pr_merge") && !["passed", "running", "unsupported"].includes(status ?? "");
   return (
-    <div className="rounded-md border border-border bg-surface-2/40 p-2.5 text-[12.5px]" role="group" aria-label={`Live check of PR-${pr.id}`}>
+    <div className="rounded-md border border-border bg-surface-2/40 p-2.5 text-sm" role="group" aria-label={`Live check of PR-${pr.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <Activity className="size-3.5 text-fg-subtle" />
         <span className="font-medium text-fg">Live check after the deployment</span>
         <Badge tone={shown.tone} dot>{shown.label}</Badge>
-        {status && live.at && <span className="text-[11.5px] text-fg-subtle">{relativeTime(live.at)}</span>}
+        {status && live.at && <span className="text-xs text-fg-subtle">{relativeTime(live.at)}</span>}
         {mayRun && <Button size="sm" variant="secondary" className="ml-auto" loading={again.isPending} onClick={() => again.mutate()}><RotateCw /> Check again</Button>}
       </div>
       {live.summary && <p className="mt-1.5 text-fg-muted">{live.summary}</p>}
@@ -264,7 +265,7 @@ function Recovery({ pr, detail }: { pr: PullRequest; detail: CaseDetail }) {
     onSettled: () => { qc.invalidateQueries({ queryKey: ["case", detail.case.id] }); qc.invalidateQueries({ queryKey: ["cases"] }); },
   });
   return (
-    <div className="rounded-md border border-danger/40 bg-danger/[0.06] p-2.5 text-[12.5px]" role="group" aria-label={`Recovery after the deployment of PR-${pr.id}`}>
+    <div className="rounded-md border border-danger/40 bg-danger/[0.06] p-2.5 text-sm" role="group" aria-label={`Recovery after the deployment of PR-${pr.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <AlertTriangle className="size-3.5 text-danger" />
         <span className="font-medium text-fg">Production needs recovery</span>
@@ -278,7 +279,7 @@ function Recovery({ pr, detail }: { pr: PullRequest; detail: CaseDetail }) {
 }
 
 export function FixTab({ detail }: { detail: CaseDetail }) {
-  const { userName } = useSession();
+  const { userName, publicMode } = useSession();
   const attempts = [...detail.attempts].reverse();
   // The root cause worth showing is the one behind the pull request (or the best tested attempt), not merely the newest note.
   const prAttempt = [...detail.pull_requests].reverse().map((p) => detail.attempts.find((a) => a.id === p.attempt_id)).find(Boolean);
@@ -293,7 +294,7 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
   if (!detail.attempts.length && !detail.pull_requests.length) {
     return (
       <EmptyState className="py-16" icon={<GitPullRequest />} title="No code changes"
-        description="When a case is a code defect, Resolver reproduces it, writes a fix and a regression test in an isolated copy of the service, runs the suite, verifies the outcome against an independent reference, and only then opens a pull request for human review. Configuration and product requests never change code." />
+        description={`When a case is a code defect, Resolver reproduces it, writes a fix and a regression test in an isolated copy of the service, runs the suite, verifies the outcome against an independent reference, and only then opens a pull request for human review. Configuration and product requests never change code.${publicMode ? OFF : ""}`} />
     );
   }
   return (
@@ -304,12 +305,12 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
           <Card className="p-3.5">
             <div className="flex items-start gap-2.5">
               <Microscope className="mt-0.5 size-4 shrink-0 text-violet" />
-              <div className="text-[13px] leading-relaxed">
+              <div className="text-sm leading-relaxed">
                 <p className="text-fg">{origin.root_cause}</p>
                 {refinements.map((r) => (
-                  <p key={r.id} className="mt-1.5 text-[12.5px] text-fg-muted"><span className="font-medium text-fg">Attempt {r.attempt_no} corrected:</span> {r.root_cause}</p>
+                  <p key={r.id} className="mt-1.5 text-sm text-fg-muted"><span className="font-medium text-fg">Attempt {r.attempt_no} corrected:</span> {r.root_cause}</p>
                 ))}
-                <p className="mt-1.5 text-[12.5px] text-fg-subtle">
+                <p className="mt-1.5 text-sm text-fg-subtle">
                   {chain.length > 1 ? `Attempts ${chain.map((x) => x.attempt_no).join(" → ")} build on each other` : `Attempt ${origin.attempt_no}`} ·{" "}
                   {detail.attempts.length} attempt{detail.attempts.length > 1 ? "s" : ""} in total · {detail.attempts.filter((a) => a.test_status === "passed").length} passed the full test suite · {detail.attempts.filter((a) => a.verification?.status === "passed").length} outcome verified</p>
               </div>
@@ -328,25 +329,25 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
               <div className="border-b border-border px-3.5 py-3">
                 <div className="flex items-start gap-2">
                   <Icon className={cn("mt-0.5 size-4 shrink-0", PR_TONE_CLASS[p.status] ?? "text-fg-subtle")} />
-                  <span className="min-w-0 text-[13.5px] font-semibold leading-snug">PR-{p.id} {p.title}</span>
+                  <span className="min-w-0 text-base font-semibold leading-snug">PR-{p.id} {p.title}</span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
                   <Badge tone={PR_TONE[p.status] ?? "neutral"} dot className="capitalize">{p.status}</Badge>
-                  <span className="text-[11.5px] text-fg-subtle">from attempt {detail.attempts.find((a) => a.id === p.attempt_id)?.attempt_no ?? "?"} · opened {relativeTime(p.created_at)} by Resolver</span>
+                  <span className="text-xs text-fg-subtle">from attempt {detail.attempts.find((a) => a.id === p.attempt_id)?.attempt_no ?? "?"} · opened {relativeTime(p.created_at)} by Resolver</span>
                 </div>
               </div>
               <div className="space-y-3 p-3.5">
                 {p.recovery && <Recovery pr={p} detail={detail} />}
                 {p.status === "merged" && <LiveCheck pr={p} detail={detail} latest={p.id === Math.max(...detail.pull_requests.filter((x) => x.status === "merged").map((x) => x.id))} />}
                 {p.status === "reverted" && (
-                  <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px]" data-testid="pr-reverted">
+                  <p className="rounded-md bg-surface-2 px-3 py-2 text-sm" data-testid="pr-reverted">
                     This repair was deployed, and a reset of the sample service removed it from production
                     {p.live_check.reverted_at ? ` ${relativeTime(p.live_check.reverted_at)}` : ""}. It is not installed now, so it cannot be confirmed.
                   </p>
                 )}
                 <Markdown>{p.description}</Markdown>
                 {p.review_comment && (
-                  <p className="rounded-md bg-surface-2 px-3 py-2 text-[12.5px]"><b className="font-medium">{userName(p.reviewer_id)}</b>: {p.review_comment}</p>
+                  <p className="rounded-md bg-surface-2 px-3 py-2 text-sm"><b className="font-medium">{userName(p.reviewer_id)}</b>: {p.review_comment}</p>
                 )}
                 {!p.staff_only && <DiffViewer diff={p.diff} />}
                 {ap && <ApprovalCard approval={ap} compact />}
@@ -361,14 +362,14 @@ export function FixTab({ detail }: { detail: CaseDetail }) {
           <SectionLabel>Refused edits · {detail.blocked_edits.length}</SectionLabel>
           <ul className="space-y-1.5">
             {detail.blocked_edits.map((b, i) => (
-              <li key={i} className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-[12.5px]">
+              <li key={i} className="flex items-start gap-2 rounded-md border border-border px-3 py-2 text-sm">
                 <LockKeyhole className="mt-0.5 size-3.5 shrink-0 text-danger" />
-                <span className="min-w-0 flex-1 text-fg-muted"><span className="break-all font-mono text-[11.5px] text-fg">{b.path}</span> {b.reason}</span>
-                <span className="shrink-0 text-[11.5px] text-fg-subtle">{relativeTime(b.at)}</span>
+                <span className="min-w-0 flex-1 text-fg-muted"><span className="break-all font-mono text-xs text-fg">{b.path}</span> {b.reason}</span>
+                <span className="shrink-0 text-xs text-fg-subtle">{relativeTime(b.at)}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-1.5 text-[11.5px] text-fg-subtle">The agent tried to change a protected file. The platform refused and nothing was changed.</p>
+          <p className="mt-1.5 text-xs text-fg-subtle">The agent tried to change a protected file. The platform refused and nothing was changed.</p>
         </section>
       )}
 

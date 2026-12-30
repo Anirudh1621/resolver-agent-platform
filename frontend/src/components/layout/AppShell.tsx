@@ -4,18 +4,21 @@ import { useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 import { CommandPalette } from "@/components/CommandPalette";
 import { NewCaseDialog } from "@/components/NewCaseDialog";
-import { usePublicMode } from "@/lib/hooks";
+import { useMediaQuery, usePublicMode } from "@/lib/hooks";
+import { useSession } from "@/lib/session";
 import { ShellContext, type ShellApi } from "./shell-context";
 import { Sidebar } from "./Sidebar";
 
 const COLLAPSE_KEY = "resolver.sidebar.collapsed";
 
 export function AppShell() {
-  const [collapsed, setCollapsed] = useState(() => {
+  // null until the person toggles the sidebar: then their choice is kept and always wins.
+  const [saved, setSaved] = useState<boolean | null>(() => {
     try {
-      return localStorage.getItem(COLLAPSE_KEY) === "1";
+      const v = localStorage.getItem(COLLAPSE_KEY);
+      return v === null ? null : v === "1";
     } catch {
-      return false;
+      return null;
     }
   });
   const [palette, setPalette] = useState(false);
@@ -23,6 +26,12 @@ export function AppShell() {
   const [mobileNav, setMobileNav] = useState(false);
   const location = useLocation();
   const publicMode = usePublicMode();
+  // On the public demo guests only look; a registered (temporary) account may save its own requests, with the agent off.
+  const { isPersona } = useSession();
+  const readOnly = publicMode && isPersona;
+  // Without a saved choice, an open case on a laptop-width screen gets the room of the sidebar for its conversation.
+  const roomy = useMediaQuery("(min-width: 1600px)");
+  const collapsed = saved ?? (!roomy && /^\/cases\/\d+/.test(location.pathname));
 
   useEffect(() => setMobileNav(false), [location.pathname]);
   useEffect(() => {
@@ -37,25 +46,24 @@ export function AppShell() {
   }, []);
 
   const toggle = () => {
-    setCollapsed((c) => {
-      try {
-        localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1");
-      } catch {
-        /* ignore */
-      }
-      return !c;
-    });
+    const next = !collapsed;
+    try {
+      localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    setSaved(next);
   };
 
   const api = useMemo<ShellApi>(() => ({
     openNewCase: (text = "") => {
-      if (publicMode) { toast.info("This public demo is read-only", { description: "Run Resolver locally to raise a request." }); return; }
+      if (readOnly) { toast.info("Guests cannot raise requests on this public demo", { description: "Create a temporary account, or run Resolver locally." }); return; }
       setNewCase({ open: true, text });
     },
-    canCreate: !publicMode,
+    canCreate: !readOnly,
     openPalette: () => setPalette(true),
     openMobileNav: () => setMobileNav(true),
-  }), [publicMode]);
+  }), [readOnly]);
 
   return (
     <ShellContext.Provider value={api}>
@@ -75,16 +83,22 @@ export function AppShell() {
         </DialogPrimitive.Root>
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {publicMode && (
-            <div role="status" className="shrink-0 border-b border-warning/30 bg-warning/[0.08] px-4 py-1.5 text-center text-[12px] text-fg">
-              <span className="font-medium">Read-only public demo</span>
-              <span className="hidden sm:inline"> with labelled synthetic examples: changes, agent turns and code execution are switched off. Run Resolver locally for the full workflow.</span>
-              <span className="sm:hidden">: examples only, changes are off.</span>
+            <div role="status" className="shrink-0 border-b border-warning/30 bg-warning/[0.08] px-4 py-1.5 text-center text-xs text-fg">
+              {readOnly ? <>
+                <span className="font-medium">Public demo, guest view</span>
+                <span className="hidden sm:inline">: read-only, with labelled synthetic examples. The AI agent and code execution are switched off. Run Resolver locally for the full workflow.</span>
+                <span className="sm:hidden">: read-only examples, the AI agent is off.</span>
+              </> : <>
+                <span className="font-medium">Public demo: the AI agent is switched off</span>
+                <span className="hidden sm:inline">. Your requests are saved to a temporary account, deleted when the server restarts, and are not investigated.</span>
+                <span className="sm:hidden">. Requests are saved, not investigated.</span>
+              </>}
             </div>
           )}
           <Outlet />
         </main>
       </div>
-      <CommandPalette open={palette} onOpenChange={setPalette} onNewCase={() => setNewCase({ open: true, text: "" })} />
+      <CommandPalette open={palette} onOpenChange={setPalette} onNewCase={() => api.openNewCase()} />
       <NewCaseDialog open={newCase.open} initialText={newCase.text} onOpenChange={(o) => setNewCase((s) => ({ ...s, open: o }))} />
     </ShellContext.Provider>
   );

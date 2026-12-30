@@ -20,7 +20,7 @@ export function Tooltip({ content, children, side = "top", delay }:
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content side={side} sideOffset={6}
-          className="z-[60] max-w-xs rounded-md border border-border-strong bg-surface-3 px-2 py-1 text-[12px] text-fg shadow-pop animate-fade-in">
+          className="z-[60] max-w-xs rounded-md border border-border-strong bg-surface-3 px-2 py-1 text-xs text-fg shadow-pop animate-fade-in">
           {content}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
@@ -38,16 +38,16 @@ export function DialogContent({ title, description, children, className, footer 
   { title: ReactNode; description?: ReactNode; children?: ReactNode; className?: string; footer?: ReactNode }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] animate-fade-in" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 animate-fade-in" />
       <DialogPrimitive.Content
         className={cn("fixed left-1/2 top-[12vh] z-50 flex max-h-[80vh] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 flex-col",
           popSurface, className)}
       >
         <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
-            <DialogPrimitive.Title className="text-[15px] font-semibold tracking-[-0.01em]">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Title className="text-md font-semibold tracking-[-0.01em]">{title}</DialogPrimitive.Title>
             {description ? (
-              <DialogPrimitive.Description className="mt-1 text-[12.5px] text-fg-subtle">{description}</DialogPrimitive.Description>
+              <DialogPrimitive.Description className="mt-1 text-sm text-fg-subtle">{description}</DialogPrimitive.Description>
             ) : (
               <DialogPrimitive.Description className="sr-only">{typeof title === "string" ? title : "dialog"}</DialogPrimitive.Description>
             )}
@@ -81,7 +81,7 @@ export function DropdownMenuItem({ className, destructive, ...props }:
   ComponentPropsWithoutRef<typeof DropdownPrimitive.Item> & { destructive?: boolean }) {
   return (
     <DropdownPrimitive.Item
-      className={cn("flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-[13px] outline-none",
+      className={cn("flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none",
         "data-[highlighted]:bg-surface-2 data-[disabled]:opacity-50 [&_svg]:size-[15px] [&_svg]:text-fg-subtle",
         destructive && "text-danger [&_svg]:text-danger", className)}
       {...props}
@@ -90,7 +90,7 @@ export function DropdownMenuItem({ className, destructive, ...props }:
 }
 
 export const DropdownMenuLabel = ({ children }: { children: ReactNode }) => (
-  <DropdownPrimitive.Label className="px-2 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-subtle">
+  <DropdownPrimitive.Label className="px-2 pb-1 pt-1.5 text-2xs font-semibold uppercase tracking-[0.06em] text-fg-subtle">
     {children}
   </DropdownPrimitive.Label>
 );
@@ -100,7 +100,7 @@ export const DropdownMenuRadioGroup = DropdownPrimitive.RadioGroup;
 export function DropdownMenuRadioItem({ children, ...props }: ComponentPropsWithoutRef<typeof DropdownPrimitive.RadioItem>) {
   return (
     <DropdownPrimitive.RadioItem
-      className="relative flex cursor-default select-none items-center gap-2 rounded-md py-1.5 pl-7 pr-2 text-[13px] outline-none data-[highlighted]:bg-surface-2"
+      className="relative flex cursor-default select-none items-center gap-2 rounded-md py-1.5 pl-7 pr-2 text-sm outline-none data-[highlighted]:bg-surface-2"
       {...props}
     >
       <DropdownPrimitive.ItemIndicator className="absolute left-2.5 size-1.5 rounded-full bg-accent" />

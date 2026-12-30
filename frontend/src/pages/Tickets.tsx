@@ -21,22 +21,22 @@ function TicketCard({ t, canMove, onDragStart }: { t: Ticket; canMove: boolean; 
       <div className="flex items-start gap-1.5">
         {canMove && <GripVertical className="mt-0.5 size-3.5 shrink-0 text-fg-subtle/50 group-hover:text-fg-subtle" />}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[11px] text-fg-subtle">
+          <div className="flex items-center gap-1.5 text-2xs text-fg-subtle">
             <span className="font-mono">TKT-{t.id}</span>
-            <Badge className="text-[10.5px]">{humanize(t.kind)}</Badge>
+            <Badge className="text-2xs">{humanize(t.kind)}</Badge>
           </div>
-          <h3 className="mt-1 text-[13px] font-medium leading-snug text-fg">{t.title}</h3>
-          {t.status === "blocked" && t.blocked_reason && <p className="mt-1.5 rounded bg-danger/10 px-2 py-1 text-[11.5px] text-danger">{t.blocked_reason}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-subtle">
+          <h3 className="mt-1 text-sm font-medium leading-snug text-fg">{t.title}</h3>
+          {t.status === "blocked" && t.blocked_reason && <p className="mt-1.5 rounded bg-danger/10 px-2 py-1 text-xs text-danger">{t.blocked_reason}</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-subtle">
             <span>{ROLE_LABEL[t.assignee_role] ?? t.assignee_role}</span>
             {!!t.acceptance_criteria.length && <span>· {t.acceptance_criteria.length} criteria</span>}
             {!!t.depends_on.length && <span className="flex items-center gap-0.5">· <Link2 className="size-3" />{t.depends_on.map((d) => `TKT-${d}`).join(", ")}</span>}
           </div>
           <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/70 pt-2">
-            <Link to={`/cases/${t.case_id}?tab=work`} className="min-w-0 truncate text-[11.5px] text-fg-muted hover:text-accent">
+            <Link to={`/cases/${t.case_id}?tab=work`} className="min-w-0 truncate text-xs text-fg-muted hover:text-accent">
               #{t.case_id} {t.case_title}
             </Link>
-            <span className="shrink-0 text-[11px] text-fg-subtle">{relativeTime(t.updated_at)}</span>
+            <span className="shrink-0 text-2xs text-fg-subtle">{relativeTime(t.updated_at)}</span>
           </div>
           <div className="mt-2"><TicketStatusControl ticket={t} disabled={!canMove} /></div>
         </div>
@@ -81,7 +81,7 @@ export default function Tickets() {
           </div>
           <Select size="sm" value={role} onValueChange={setRole} className="w-[160px]" ariaLabel="Filter by assignee role"
             options={[{ value: "all", label: "All assignees" }, ...roles.map((r) => ({ value: r, label: ROLE_LABEL[r] ?? r }))]} />
-          <p className="ml-auto hidden text-[12px] text-fg-subtle md:block">
+          <p className="ml-auto hidden text-xs text-fg-subtle md:block">
             {canMove ? "Drag cards between columns. Blocking a ticket asks for a reason and tells Resolver." : "Read-only for your role: PMs and engineers can move tickets."}
           </p>
         </div>
@@ -103,15 +103,15 @@ export default function Tickets() {
                     over === col.status && "border-accent/50 bg-accent/[0.05]")}>
                   <header className="flex items-center gap-2 px-3 py-2.5">
                     <span className={cn("size-2 rounded-full", dotClass[col.tone])} />
-                    <h2 className="text-[12.5px] font-semibold text-fg">{col.label}</h2>
-                    <span className="rounded-full bg-surface-2 px-1.5 text-[11px] tabular-nums text-fg-subtle">{items.length}</span>
+                    <h2 className="text-sm font-semibold text-fg">{col.label}</h2>
+                    <span className="rounded-full bg-surface-2 px-1.5 text-2xs tabular-nums text-fg-subtle">{items.length}</span>
                   </header>
                   <div className="min-h-[80px] flex-1 space-y-2 overflow-y-auto px-2 pb-2">
                     {items.map((t) => (
                       <TicketCard key={t.id} t={t} canMove={canMove}
                         onDragStart={(e) => { e.dataTransfer.setData("text/ticket", String(t.id)); e.dataTransfer.effectAllowed = "move"; }} />
                     ))}
-                    {!items.length && <p className="px-2 py-4 text-center text-[11.5px] text-fg-subtle">{canMove ? "Drop here" : "Empty"}</p>}
+                    {!items.length && <p className="px-2 py-4 text-center text-xs text-fg-subtle">{canMove ? "Drop here" : "Empty"}</p>}
                   </div>
                 </section>
               );

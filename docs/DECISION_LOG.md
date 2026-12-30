@@ -520,6 +520,33 @@ The existing path and case checks run on every call. Search uses the same column
   A broader change ("a thing of the past" read as a claim of change) was tried and reverted: it caught one wording, missed two and removed an honest sentence.
 - **Trade-off:** Known gaps stay, documented in LIMITATIONS.md. Status comes from records, so the gaps affect wording, not the recorded state.
 
+### D79. Accounts next to the demo personas (supersedes the persona-only part of D24)
+- **Decision:** People register with email and password and sign in with a session cookie. A new account is a requester;
+  only an administrator assigns other roles, and the first administrator is made on the server's command line. The
+  demo personas stay, one click away and without a password, so a reviewer can still try every role in seconds.
+- **Secrets stay out of `users`:** many reads select every column of `users`, so emails and password hashes live in a
+  separate `accounts` table; only hashes of session and reset tokens are stored.
+- **The persona header is not a way into an account:** `X-User-Id` is accepted for demo personas only.
+- **Personas never reach registered people:** a case raised by an account is private to the accounts' side. No demo
+  persona sees it, acts on its approvals, tickets, conflicts or decisions, reads knowledge derived from it, finds it in
+  the audit log, or sees who registered; the agent on a demo case is not told about it either. Only a registered
+  administrator manages accounts. This holds locally and on the public demo.
+- **Public demo:** an account sees the examples and its own requests; the agent stays off. Accounts last until the host restarts.
+- **The first screen** offers sign-in, registration and "Explore as guest"; the personas appear only after the last.
+- **No email service, so no password recovery by default:** reset links in the server log are a local development option
+  (`PASSWORD_RESET_LOG_LINKS`), never on in public mode, where the host's log is not the person's.
+- **Not added:** Google sign-in (needs an OAuth client per installation) and reset emails (need an email service).
+
+### D80. The demo administrator gives up installation-wide controls once accounts exist
+- **Decision:** the model, fault injection, the follow-up sweep and the sample-service reset change what every user of
+  an installation gets. A demo persona is picked without a password, so while at least one registered account exists
+  the server refuses these to every demo persona (`auth.PLATFORM_PERMS`), for direct API requests as well as in the UI,
+  and records the refusal. A registered administrator keeps them.
+- **Why not a warning:** a warning does not stop a passwordless visitor from switching the model or breaking every
+  registered person's agent turns.
+- **Unchanged:** without accounts the demo administrator keeps every control, so a local demo still works on its own;
+  `/api/me` lists the withheld permissions (`locked_permissions`) so the UI can say why a control is missing.
+
 ### Not built (deliberately, to keep the scope small)
 - Real Jira/GitHub/Slack/WhatsApp integrations: internal equivalents with the same guards; adding one = one tool.
 - Token-by-token streaming of agent replies: turns are short on free tiers, and live tool progress already shows what the agent is doing.

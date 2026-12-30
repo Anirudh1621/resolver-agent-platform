@@ -18,12 +18,12 @@ export function ApprovalDetails({ details: d }: { details?: Details | null }) {
   if (!d || !Object.keys(d).length) return null;
   const open = !!(d.proposed_decisions?.length || d.open_questions?.length || d.missing_targets?.length || d.warnings?.length);
   return (
-    <div className="mt-2.5 space-y-2 text-[12.5px]">
+    <div className="mt-2.5 space-y-2 text-sm">
       {!!d.changes?.length && (
         <div className="rounded-md border border-border">
           {d.changes.map((c) => (
             <div key={c.setting} className="border-b border-border px-2.5 py-2 last:border-0">
-              <p className="break-all font-mono text-[11.5px] text-fg-muted">{c.setting}</p>
+              <p className="break-all font-mono text-xs text-fg-muted">{c.setting}</p>
               <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span><span className="text-fg-subtle">Now </span><span className="text-fg">{show(c.current)}</span></span>
                 <ArrowRight className="size-3.5 text-fg-subtle" aria-label="changes to" />

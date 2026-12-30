@@ -118,6 +118,15 @@ class Settings:
     public_mode: bool = field(default_factory=lambda: _bool("PUBLIC_MODE", False))
     # Labelled example cases seeded into an EMPTY installation (never on top of existing work).
     demo_examples: bool = field(default_factory=lambda: _bool("DEMO_EXAMPLES", True))
+    # Guest access as one of the seeded demo personas (the X-User-Id header). Off for an installation with real accounts only.
+    demo_personas: bool = field(default_factory=lambda: _bool("DEMO_PERSONAS", True))
+    # Anyone may create an account (as a requester; an administrator assigns other roles).
+    allow_registration: bool = field(default_factory=lambda: _bool("ALLOW_REGISTRATION", True))
+    # Local development only: write password-reset links to the server log, in place of an email service (there is none).
+    # Off by default, and always off in public mode, where the log is not the reader's. Off = no password recovery.
+    password_reset_log_links: bool = field(default_factory=lambda: _bool("PASSWORD_RESET_LOG_LINKS", False))
+    # How long a sign-in lasts without being used (days).
+    session_days: float = field(default_factory=lambda: float(os.environ.get("SESSION_DAYS", "14")))
     # Write requests per user per minute (0 = unlimited). Protects the model quota and the sandbox.
     rate_limit_writes_per_minute: int = field(default_factory=lambda: int(os.environ.get("RATE_LIMIT_WRITES_PER_MINUTE", "30")))
     # Agent turns that may run at the same time (each case still runs one turn at a time).
@@ -136,6 +145,7 @@ class Settings:
         self.llm_min_interval_s = float(os.environ.get("LLM_MIN_INTERVAL_S", preset["min_interval_s"]))
         self.embedding_model = os.environ.get("EMBEDDING_MODEL") or preset.get("embedding_model", "")
         if self.public_mode:  # nothing in a public demo may spend model quota or run code
+            self.password_reset_log_links = False   # nor write anyone's reset link into the host's log
             self.embeddings_enabled = False
             self.background_workers = False
             self.autofix_enabled = False

@@ -10,6 +10,18 @@ export async function openAs(page: Page, user: string, path = "/", theme: "dark"
   await page.goto(path);
 }
 
+/** The registered administrator from e2e/seed.py (synthetic details). */
+export const REGISTERED_ADMIN = { email: "ops.admin@example.test", password: "e2e-admin-password" };
+
+/** Signs in with a registered account (session cookie) instead of a demo persona. */
+export async function signInAccount(page: Page, account: { email: string; password: string }, path = "/") {
+  await page.goto("/api/health");
+  await page.evaluate(() => localStorage.removeItem("resolver.user"));
+  const r = await page.request.post("/api/auth/login", { headers: { "X-Resolver-Client": "web" }, data: account });
+  if (!r.ok()) throw new Error(`sign-in failed: ${r.status()}`);
+  await page.goto(path);
+}
+
 /** The seeded cases (e2e/seed.py), by the order they are created. */
 export const CASE = { bugWithPr: 1, prdForApproval: 2, conflict: 3, compliance: 4, tickets: 5, incompleteFix: 6, awaitingConfirmation: 7,
   dataAccess: 8, unsureStakeholder: 9, escalated: 10, deployedButWrong: 11, unconfirmedDifference: 12 } as const;

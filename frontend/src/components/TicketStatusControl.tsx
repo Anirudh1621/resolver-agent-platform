@@ -78,7 +78,7 @@ export function TicketStatusControl({ ticket, disabled }: { ticket: Ticket; disa
   const col = TICKET_COLUMNS.find((c) => c.status === ticket.status)!;
   if (disabled) {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[12px] text-fg-muted">
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-fg-muted">
         <span className={cn("size-1.5 rounded-full", dotClass[col.tone])} />{col.label}
       </span>
     );

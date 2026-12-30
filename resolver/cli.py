@@ -3,6 +3,7 @@
     python -m resolver.cli check     # verify the configured LLM works, including tool calling
     python -m resolver.cli models    # list models available to your key
     python -m resolver.cli seed      # rebuild the sample service database and logs
+    python -m resolver.cli make-admin <email>   # make a registered account an administrator
 """
 import json
 import os
@@ -67,5 +68,17 @@ def seed() -> None:
     subprocess.run([sys.executable, str(config.settings.sandbox_source / "seed.py")], check=True, env=env)
 
 
+def make_admin() -> None:
+    """`python -m resolver.cli make-admin <email>`: give a registered account the admin role (the first administrator)."""
+    if len(sys.argv) < 3:
+        sys.exit("usage: python -m resolver.cli make-admin <email of a registered account>")
+    from resolver import accounts, db
+    db.init_db()
+    try:
+        print(f"{accounts.make_admin(sys.argv[2])} is now an administrator")
+    except ValueError as e:
+        sys.exit(str(e))
+
+
 if __name__ == "__main__":
-    {"check": check, "models": models, "seed": seed}.get(sys.argv[1] if len(sys.argv) > 1 else "check", check)()
+    {"check": check, "models": models, "seed": seed, "make-admin": make_admin}.get(sys.argv[1] if len(sys.argv) > 1 else "check", check)()

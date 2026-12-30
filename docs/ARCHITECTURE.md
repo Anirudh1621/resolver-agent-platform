@@ -3,7 +3,7 @@
 ## 1. Shape of the system
 
 ```
- Business user / PM / Engineer / Compliance (React web app, persona per user)
+ Business user / PM / Engineer / Compliance (React web app: a registered account or a demo persona)
         |  REST (resolver/api/* routers)                  ^ server-sent events: change notices,
         v                                                 |   client re-fetches what changed
  +--------------------------- resolver ---------------------------------------------+
@@ -137,6 +137,7 @@ closing a case are human actions behind RBAC.
 | Repair request (the sample's internal pull request) only when the platform recorded, for that attempt: tests passed, regression proven, and a passing `verify_fix` that is not stale (any later edit or a missing workspace makes it stale); one open request per case | `open_pull_request`, `tools_fix.repair_gate` |
 | Outcome verification is computed by the platform, never reported by the model: the endpoint is replayed on a snapshot of the candidate for every date and portfolio and compared with `finance_ledger` (totals, counts) and the contract's channel split, then again on a changed dataset against the contract, and unrelated endpoints must not change. An empty or inconsistent reference, an empty domain, or a missing, truncated or malformed answer is an error, never a pass | `verify_fix`, `verification.verify_dashboard` |
 | An answer about a day or portfolio that has no records is labelled as missing data in the tool result (an empty SQL answer too), and a reply cannot present those zeros as a fault, also when it leaves out the day or the portfolio; a zero seen with data for what the reply names is kept. A linked duplicate promises only what the platform sends: one message when the case it is linked to is resolved or closed | `tools_investigation._coverage_note`, `verification.data_coverage`, `claims._empty_result_problem`, `claims.check` |
+| Who is signed in: an account by its session cookie (only a hash is stored; a change needs the app's own header), a demo persona by its id. The persona header never opens an account, and no demo persona, whatever its role, sees or changes a registered person's case, records or account; only a registered administrator manages accounts | `auth.current_user`, `auth.can_view_case`, `auth.private_case`, `accounts`, `api/limits.py` |
 | No automatic outcome check for the reported problem (`unsupported`): escalate at once, one ticket per case, attempt and workspace kept for a person to verify | `tools_fix._escalate_for_human_verification` |
 | Escalation after the attempt budget, but not while a tested candidate is still waiting for verification | `tools_fix._auto_escalate_if_exhausted` |
 | A merge is refused if production changed since the attempt's base (optimistic concurrency) | `sandbox.check_mergeable` |
@@ -269,6 +270,7 @@ stable: at 0.3 or above a case is shown as a *likely duplicate* with the shared 
 | Change agent behaviour or priorities | `agent/prompts.py` |
 | Change what the agent remembers or sees | `agent/context.py` (`render_case_file`) |
 | New role or permission | `ROLE_PERMISSIONS` in `auth.py` |
+| Single sign-on (for example Google) | a sign-in route in `api/accounts_api.py` that calls `accounts.start_session` for the verified email |
 | New failure to inject | `FAULTS` in `resolver/api/admin.py` + a `db.fault_enabled(...)` check where it applies |
 | New API endpoint | the matching router in `resolver/api/`; reuse `User` and `visible_case` from `deps.py` for permissions |
 | New screen or panel | `frontend/src/pages/` or `frontend/src/components/case/`; add the call to `lib/api.ts` and the shape to `lib/types.ts` |

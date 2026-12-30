@@ -148,6 +148,7 @@ def post_message(case_id: int, body: MessageIn, user=User):
 
 @router.post("/{case_id}/participants")
 def add_participant(case_id: int, body: TextIn, user=User):
+    visible_case(case_id, user)
     workflow.add_participant(user, case_id, body.text.strip())
     return {"ok": True}
 
@@ -166,6 +167,7 @@ def retry(case_id: int, user=User):
 def decide_duplicate(case_id: int, body: DuplicateIn, user=User):
     """Staff who may decide it: is a report that looks the same really a different problem?"""
     visible_case(case_id, user)
+    visible_case(body.other, user)
     return workflow.decide_duplicate(user, case_id, body.other, body.different, body.comment)
 
 
@@ -184,6 +186,7 @@ def feedback(case_id: int, body: FeedbackIn, user=User):
 
 @router.post("/{case_id}/close")
 def close(case_id: int, body: OptionalTextIn, user=User):
+    visible_case(case_id, user)
     workflow.close_case(user, case_id, body.text)
     return {"ok": True}
 

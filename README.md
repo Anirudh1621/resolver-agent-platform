@@ -37,7 +37,9 @@ caught by the platform from its own records, not by asking the model.
 - **Product workflow.** Feature requests become PRDs with cited sources, agreed decisions, conflict handling between
   stakeholders, role-bound approval and dependent tickets.
 - **Operational detail.** Step, time, call and token budgets; retries with back-off; recovery of interrupted deployments;
-  live updates over server-sent events; a public read-only mode; an audit log of every action.
+  live updates over server-sent events; a public demo mode; an audit log of every action.
+- **Accounts and roles.** Email and password sign-up and sign-in with server-side sessions, password change and reset,
+  and administrator-assigned roles. Demo personas let anyone try every role without an account.
 
 ## How it works
 
@@ -107,7 +109,9 @@ Push-Location frontend; npm ci; npm run build; Pop-Location
 python -m uvicorn resolver.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000 and choose a persona. Personas are a demo sign-in, but the server checks every action against the role.
+Open http://127.0.0.1:8000. Create an account (new accounts are requesters), or choose **Explore as guest** to try
+every role with demo personas. Demo personas never see registered people's accounts or requests. The server checks every action against the role. To make your account an administrator, who assigns
+roles to others: `python -m resolver.cli make-admin you@example.com`.
 
 **Without an API key** the app starts with three labelled examples (a PRD, a blocked repair, an escalation) that you can
 explore completely. A new request is saved, and the app says that the model is not configured.
@@ -162,8 +166,9 @@ Details and every result: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ## Limitations
 
-- A local demo, not a hosted product: persona sign-in has no passwords, and model-written code runs in a subprocess with
-  limits, which is **not** a security sandbox. Keep the writable mode on a trusted machine.
+- A local demo, not a hosted product: accounts have no single sign-on, email verification or reset emails, the demo
+  personas need no password, and model-written code runs in a subprocess with limits, which is **not** a security
+  sandbox. Keep the writable mode on a trusted machine.
 - The repair workflow is built around one sample service with planted bugs; the outcome check knows that service's reference data.
 - Single process and SQLite: fine for a demo and a small team, not for many concurrent users.
 - The reply check is heuristic and English-only (numbers above).

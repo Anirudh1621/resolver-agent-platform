@@ -37,9 +37,10 @@ def overview(user=User):
     approvals = [r for r in db.q("SELECT a.id, a.kind, a.case_id, a.summary, a.requested_role, a.created_at, "
                                  "c.title AS case_title FROM approvals a JOIN cases c ON c.id=a.case_id "
                                  "WHERE a.status='pending' ORDER BY a.id")
-                 if user["role"] in (r["requested_role"], "admin")]
-    conflicts = db.q("SELECT id, case_id FROM conflicts WHERE status='open'") if auth.has_perm(user, "conflict.resolve") else []
-    unread = db.q1("SELECT COUNT(*) AS n FROM notifications WHERE read=0 AND recipient IN (?, ?)",
+                 if user["role"] in (r["requested_role"], "admin") and auth.may_act_on_case(user, r["case_id"])]
+    conflicts = db.q(f"SELECT id, case_id FROM conflicts WHERE status='open' AND {auth.persona_case_filter(user)}") \
+        if auth.has_perm(user, "conflict.resolve") else []
+    unread = db.q1(f"SELECT COUNT(*) AS n FROM notifications WHERE read=0 AND recipient IN (?, ?) AND {auth.persona_case_filter(user)}",
                    (user["id"], f"role:{user['role']}"))["n"]
     last_calls = db.q("SELECT ts, ok, latency_ms, error, model FROM llm_calls ORDER BY id DESC LIMIT 50")
     awhere, aparams = metrics._scope(ids)

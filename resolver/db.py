@@ -193,6 +193,20 @@ CREATE TABLE IF NOT EXISTS embeddings (
     vector TEXT NOT NULL,             -- JSON array of floats
     created_at TEXT NOT NULL
 );
+-- Sign-in for registered people. Kept apart from `users`, which many reads select in full: no secret travels with a user row.
+CREATE TABLE IF NOT EXISTS accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id),
+    email TEXT NOT NULL UNIQUE,         -- lower-cased
+    password_hash TEXT NOT NULL,        -- scrypt, with its own salt and parameters
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (   -- only a hash of the cookie is stored
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT
+);
 
 -- Nearly every read is "everything for one case" or "pending work": index those paths.
 CREATE INDEX IF NOT EXISTS idx_messages_case ON messages(case_id, id);
@@ -359,6 +373,8 @@ MIGRATIONS = {
     "duplicate_checks": {"needs_confirmation": "INTEGER", "decision": "TEXT", "confirmed_via": "TEXT", "confirmed_by": "TEXT", "confirmed_at": "TEXT",
                          "comment": "TEXT NOT NULL DEFAULT ''"},
     "followups": {"auto": "INTEGER NOT NULL DEFAULT 0"},            # scheduled by the platform, not by the agent
+    # 'demo': a seeded persona anyone may pick; 'account': a registered person who signs in (accounts table)
+    "users": {"kind": "TEXT NOT NULL DEFAULT 'demo'", "department": "TEXT NOT NULL DEFAULT ''"},
 }
 
 

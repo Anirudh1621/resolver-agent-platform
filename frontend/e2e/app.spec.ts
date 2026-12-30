@@ -9,6 +9,7 @@ test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
 
 test("sign-in lists the personas and lands on the overview", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("button", { name: "Explore as guest" }).click();      // the personas are one step behind the sign-in form
   await expect(page.getByRole("heading", { name: "Choose a persona" })).toBeVisible();
   await page.getByRole("button", { name: /Priya Nair/ }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Priya");

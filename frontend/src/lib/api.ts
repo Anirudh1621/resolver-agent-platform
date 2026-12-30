@@ -1,5 +1,5 @@
 import type {
-  Analytics, Approval, CaseDetail, CaseSummary, Conflict, EvalResults, Fault, Health, KnowledgeDetail, KnowledgeItem,
+  Account, AuthConfig, Analytics, Approval, CaseDetail, CaseSummary, Conflict, EvalResults, Fault, Health, KnowledgeDetail, KnowledgeItem,
   Me, Metrics, Notification, Overview, PrdVersion, RolesInfo, SystemInfo, Ticket, TicketStatus, User, AuditEntry,
 } from "./types";
 
@@ -16,8 +16,9 @@ export const setApiUser = (id: string | null) => {
 export const getApiUser = () => currentUser;
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as Record<string, string>) };
-  if (currentUser) headers["X-User-Id"] = currentUser;
+  // X-Resolver-Client: another site cannot add this header, so the server knows a change made with the session cookie came from this app.
+  const headers: Record<string, string> = { "Content-Type": "application/json", "X-Resolver-Client": "web", ...(init.headers as Record<string, string>) };
+  if (currentUser) headers["X-User-Id"] = currentUser;   // a demo persona; a registered account uses its session cookie
   let res: Response;
   try {
     res = await fetch(path, { ...init, headers });
@@ -46,6 +47,18 @@ export const api = {
   health: () => request<Health>("/api/health"),
   users: () => request<User[]>("/api/users"),
   me: () => request<Me>("/api/me"),
+  authConfig: () => request<AuthConfig>("/api/auth/config"),
+  register: (body: { name: string; email: string; password: string; title?: string; department?: string }) =>
+    post<User>("/api/auth/register", body),
+  login: (email: string, password: string) => post<User>("/api/auth/login", { email, password }),
+  logout: () => post("/api/auth/logout"),
+  forgotPassword: (email: string) => post<{ ok: boolean; detail: string }>("/api/auth/forgot", { email }),
+  resetPassword: (token: string, password: string) => post("/api/auth/reset", { token, new: password }),
+  updateProfile: (body: { name: string; title: string; department: string }) => post<User>("/api/auth/profile", body),
+  changePassword: (current: string, password: string) => post("/api/auth/password", { current, new: password }),
+  accounts: () => request<Account[]>("/api/admin/accounts"),
+  updateAccount: (id: string, body: { role?: string; department?: string; disabled?: boolean }) =>
+    post<User>(`/api/admin/accounts/${encodeURIComponent(id)}`, body),
   overview: () => request<Overview>("/api/overview"),
 
   cases: () => request<CaseSummary[]>("/api/cases"),

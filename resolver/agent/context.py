@@ -10,7 +10,7 @@ multi-stakeholder cases while nothing agreed is ever lost (it lives in the struc
 """
 import json
 
-from resolver import access, config, db, duplicates, findings, knowledge
+from resolver import access, auth, config, db, duplicates, findings, knowledge
 from resolver.agent.prompts import SYSTEM_PROMPT
 from resolver.agent.tools_case import redact_matches, undecided_match
 from resolver.agent.tools_fix import repair_gate, unsubmitted
@@ -155,7 +155,8 @@ def render_case_file(case_id: int, view=None) -> str:
     if lessons:
         lines.append("\n## Lessons from past human corrections (apply them)\n"
                      + "\n".join(f"- {l['id']}: {l['content'].replace(chr(10), ' ')}" for l in lessons))
-    lines.append("\n## People\n" + "\n".join(f"- {u['id']}: {u['name']}, {u['title']} (role {u['role']})" for u in users.values()))
+    lines.append("\n## People\n" + "\n".join(f"- {u['id']}: {u['name']}, {u['title']} (role {u['role']})" for u in users.values()
+                                             if auth.same_side(case, u)))
     return "\n".join(lines)
 
 

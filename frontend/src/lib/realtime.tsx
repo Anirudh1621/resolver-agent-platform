@@ -19,7 +19,8 @@ interface ChangeEvent {
  * reconnect we refresh everything once, because changes made while we were away were never announced. While the
  * stream is down, a slow poll keeps the screen roughly current.
  */
-export function RealtimeProvider({ userId, children }: { userId: string | null; children: ReactNode }) {
+/** `persona`: a demo persona is named in the URL (EventSource cannot send headers); an account is known by its session cookie. */
+export function RealtimeProvider({ userId, persona = true, children }: { userId: string | null; persona?: boolean; children: ReactNode }) {
   const qc = useQueryClient();
   const [status, setStatus] = useState<Status>("connecting");
   const pending = useRef<{ cases: Set<number>; global: boolean; notifications: boolean }>({
@@ -52,7 +53,7 @@ export function RealtimeProvider({ userId, children }: { userId: string | null; 
     };
 
     const connect = () => {
-      const source = new EventSource(`/api/events?user=${encodeURIComponent(userId)}`);
+      const source = new EventSource(persona ? `/api/events?user=${encodeURIComponent(userId)}` : "/api/events");
       es = source;
       source.addEventListener("ready", () => {
         setStatus("live");
@@ -97,7 +98,7 @@ export function RealtimeProvider({ userId, children }: { userId: string | null; 
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       if (timer.current != null) window.clearTimeout(timer.current);
     };
-  }, [userId, qc]);
+  }, [userId, persona, qc]);
 
   return <Ctx.Provider value={status}>{children}</Ctx.Provider>;
 }

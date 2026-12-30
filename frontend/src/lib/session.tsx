@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, ApiError, setApiUser } from "./api";
-import type { Me, User } from "./types";
+import type { AuthConfig, Me, User } from "./types";
 
 const KEY = "resolver.user";
 
@@ -13,13 +13,29 @@ function readStored(): string | null {
   }
 }
 
+function store(id: string | null) {
+  try {
+    if (id) localStorage.setItem(KEY, id);
+    else localStorage.removeItem(KEY);
+  } catch {
+    /* private mode: the choice lasts for this tab */
+  }
+}
+
 interface Session {
+  /** The signed-in person: a demo persona or a registered account. */
   userId: string | null;
+  /** True for a demo persona (picked without a password), false for an account. */
+  isPersona: boolean;
   me: Me | undefined;
   meLoading: boolean;
   meError: Error | null;
   users: User[];
+  authConfig: AuthConfig | undefined;
+  /** Sign in as a demo persona. */
   signIn: (id: string) => void;
+  /** Call after a successful account sign-in or registration: the server has set the session cookie. */
+  signedInWithAccount: () => void;
   signOut: () => void;
   can: (perm: string) => boolean;
   userName: (id?: string | null) => string;
@@ -28,61 +44,79 @@ interface Session {
 
 const Ctx = createContext<Session | null>(null);
 
-// Sign-in is simplified: the user picks one of the seeded personas. Every request carries X-User-Id and the
-// server enforces permissions, so switching persona switches what the API allows.
+// Two ways in. A demo persona: the id is kept in this browser and sent as X-User-Id (no password). An account: the server
+// keeps the session in an HttpOnly cookie that scripts cannot read; we only ask /api/me who is signed in.
+// Either way the server enforces the role's permissions.
 export function SessionProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const [userId, setUserId] = useState<string | null>(() => {
+  const [persona, setPersona] = useState<string | null>(() => {
     const id = readStored();
     setApiUser(id);
     return id;
   });
-  const users = useQuery({ queryKey: ["users"], queryFn: api.users, staleTime: Infinity });
-  const me = useQuery({ queryKey: ["me", userId], queryFn: api.me, enabled: !!userId, retry: false });
+  const [epoch, setEpoch] = useState(0);   // a new sign-in with an account: ask the server again
+  const me = useQuery({ queryKey: ["me", persona ?? "account", epoch], queryFn: api.me, retry: false });
+  const userId = me.data?.id ?? null;
+  const users = useQuery({ queryKey: ["users", userId], queryFn: api.users, staleTime: 5 * 60_000 });
+  const authConfig = useQuery({ queryKey: ["auth-config"], queryFn: api.authConfig, staleTime: Infinity });
+
+  const reset = useCallback(() => {
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth-config" });
+    setEpoch((e) => e + 1);
+  }, [qc]);
 
   const signIn = useCallback((id: string) => {
-    try {
-      localStorage.setItem(KEY, id);
-    } catch {
-      /* private mode: session lasts for this tab */
-    }
+    if (me.data?.kind === "account") void api.logout().catch(() => undefined);   // one person at a time in this browser
+    store(id);
     setApiUser(id);
-    setUserId(id);
-    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "users" });
-  }, [qc]);
+    setPersona(id);
+    reset();
+  }, [me.data?.kind, reset]);
+
+  const signedInWithAccount = useCallback(() => {
+    store(null);
+    setApiUser(null);
+    setPersona(null);
+    reset();
+  }, [reset]);
 
   const signOut = useCallback(() => {
-    try {
-      localStorage.removeItem(KEY);
-    } catch {
-      /* ignore */
-    }
+    const wasAccount = !persona;
+    store(null);
     setApiUser(null);
-    setUserId(null);
-    qc.clear();
-  }, [qc]);
+    setPersona(null);
+    const done = () => {
+      qc.clear();
+      setEpoch((e) => e + 1);
+    };
+    if (wasAccount) void api.logout().catch(() => undefined).finally(done);
+    else done();
+  }, [persona, qc]);
 
   const value = useMemo<Session>(() => {
     const list = users.data ?? [];
     const perms = me.data?.permissions ?? [];
     return {
       userId,
+      isPersona: !!persona,
       me: me.data,
       meLoading: me.isLoading,
       meError: me.error,
       users: list,
+      authConfig: authConfig.data,
       signIn,
+      signedInWithAccount,
       signOut,
       can: (perm) => perms.includes("*") || perms.includes(perm),
       userName: (id) => (id === "agent" ? "Resolver" : id === "system" ? "System" : list.find((u) => u.id === id)?.name ?? id ?? "-"),
       userById: (id) => list.find((u) => u.id === id),
     };
-  }, [userId, me.data, me.isLoading, me.error, users.data, signIn, signOut]);
+  }, [userId, persona, me.data, me.isLoading, me.error, users.data, authConfig.data, signIn, signedInWithAccount, signOut]);
 
-  // A stored id the server no longer knows (e.g. a fresh database) signs the browser out instead of failing every call.
+  // A stored persona the server no longer knows (e.g. a fresh database) signs the browser out instead of failing every call.
   useEffect(() => {
-    if (userId && me.error instanceof ApiError && me.error.status === 401) signOut();
-  }, [userId, me.error, signOut]);
+    if (persona && me.error instanceof ApiError && me.error.status === 401) signOut();
+  }, [persona, me.error, signOut]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

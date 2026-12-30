@@ -159,6 +159,68 @@ function ModelTab() {
   );
 }
 
+// ------------------------------------------------------------------ accounts
+
+const ROLE_OPTIONS = (["requester", "finance", "pm", "engineer", "compliance", "admin"] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }));
+
+function AccountsTab() {
+  const { can, me } = useSession();
+  const qc = useQueryClient();
+  const admin = can("*");
+  const list = useQuery({ queryKey: ["accounts"], queryFn: api.accounts, enabled: admin });
+  const update = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: { role?: string; disabled?: boolean } }) => api.updateAccount(id, body),
+    onSuccess: () => {
+      toast.success("Account updated");
+      qc.invalidateQueries({ queryKey: ["accounts"] });
+      qc.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+  if (!admin) return <NoPermission what="Managing accounts" />;
+  if (list.error) return <LoadError error={list.error} />;
+  if (!list.data) return <Skeleton className="h-48 rounded-lg" />;
+  return (
+    <Card>
+      <CardHeader icon={<Users />} title="Registered accounts"
+        description="New accounts are requesters. Assign another role here; the change applies on the next request. Disabling an account signs it out everywhere." />
+      {!list.data.length ? (
+        <EmptyState icon={<Users />} title="No registered accounts yet" description="People appear here after they create an account on the sign-in screen." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[13px]">
+            <thead className="text-left text-[11.5px] uppercase tracking-[0.06em] text-fg-subtle">
+              <tr><th className="px-4 py-2 font-semibold">Person</th><th className="px-4 py-2 font-semibold">Department</th>
+                <th className="px-4 py-2 font-semibold">Role</th><th className="px-4 py-2 font-semibold">Active</th></tr>
+            </thead>
+            <tbody>
+              {list.data.map((a) => (
+                <tr key={a.id} className="border-t border-border">
+                  <td className="px-4 py-2">
+                    <div className="font-medium text-fg">{a.name}</div>
+                    <div className="text-[11.5px] text-fg-subtle">{a.email} · since {absoluteTime(a.created_at)}</div>
+                  </td>
+                  <td className="px-4 py-2 text-fg-muted">{a.department || "-"}</td>
+                  <td className="px-4 py-2">
+                    {a.id === me?.id ? <Badge>{ROLE_LABEL[a.role]} (you)</Badge> : (
+                      <Select size="sm" value={a.role} options={ROLE_OPTIONS} ariaLabel={`Role of ${a.name}`}
+                        onValueChange={(role) => update.mutate({ id: a.id, body: { role } })} />
+                    )}
+                  </td>
+                  <td className="px-4 py-2">
+                    <Switch checked={!a.disabled} disabled={a.id === me?.id} aria-label={`${a.name} may sign in`}
+                      onCheckedChange={(on) => update.mutate({ id: a.id, body: { disabled: !on } })} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 // ------------------------------------------------------------------ roles
 
 function RolesTab() {
@@ -348,7 +410,7 @@ function DemoTab() {
   );
 }
 
-const ADMIN_TABS = ["system", "model", "roles", "audit", "demo"];
+const ADMIN_TABS = ["system", "model", "accounts", "roles", "audit", "demo"];
 
 export default function Admin() {
   useDocumentTitle("Admin");
@@ -378,11 +440,12 @@ export default function Admin() {
             <TabsList className="mb-5 overflow-x-auto">
               <TabsTrigger value="system">System</TabsTrigger>
               <TabsTrigger value="model">Model</TabsTrigger>
+              <TabsTrigger value="accounts">Accounts</TabsTrigger>
               <TabsTrigger value="roles">Roles & permissions</TabsTrigger>
               <TabsTrigger value="audit">Audit log</TabsTrigger>
               <TabsTrigger value="demo">Demo controls</TabsTrigger>
             </TabsList>
-            {[["system", SystemTab], ["model", ModelTab], ["roles", RolesTab], ["audit", AuditTab], ["demo", DemoTab]].map(([k, C]) => {
+            {[["system", SystemTab], ["model", ModelTab], ["accounts", AccountsTab], ["roles", RolesTab], ["audit", AuditTab], ["demo", DemoTab]].map(([k, C]) => {
               const Comp = C as () => React.JSX.Element;
               return <TabsContent key={k as string} value={k as string}><Fragment><Comp /></Fragment></TabsContent>;
             })}

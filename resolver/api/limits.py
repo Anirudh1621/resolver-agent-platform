@@ -1,13 +1,15 @@
 """Request limits enforced on the server, whatever the client sends.
 
-Public mode (PUBLIC_MODE=true, set in render.yaml for hosting): a read-only demo over synthetic examples. Every
-write is refused, whoever the client claims to be (the X-User-Id header is only a persona switch, not a credential),
-and so are the admin area, the audit log and the model endpoints. Background workers, agent turns, model calls and
+Public mode (PUBLIC_MODE=true, set in render.yaml for hosting): a demo over synthetic examples. Demo personas are
+read-only there: every write in their name is refused (the X-User-Id header is only a persona switch, not a credential),
+and so are the admin area, the audit log and the model endpoints for everyone. Registered accounts may sign up and sign
+in, and save their own requests and messages; the agent never runs on them. Background workers, agent turns, model calls and
 code execution are also switched off in the services themselves (config.Settings, orchestrator, sandbox), so a
 route that slipped through here still could not start any of them.
 
 Rate limits: write requests per user per minute (RATE_LIMIT_WRITES_PER_MINUTE), answered with 429 and Retry-After.
 """
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -20,11 +22,29 @@ from resolver import config
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_BLOCKED_PREFIXES = ("/api/admin", "/api/audit")
 PUBLIC_ALLOWED_ADMIN = ("/api/health",)
-PUBLIC_MESSAGE = ("This is a read-only public demo with synthetic example data, so changes are disabled. Run Resolver "
-                  "locally (see the README) to use the full workflow.")
+PUBLIC_ALLOWED_PREFIXES = ("/api/auth/",)   # sign-up, sign-in and the account itself (temporary on the demo)
+PUBLIC_MESSAGE = ("This is a public demo with synthetic example data: demo personas cannot change anything, and the "
+                  "agent is switched off. Create an account to save your own requests, or run Resolver locally (see the "
+                  "README) to use the full workflow.")
 
 _windows: dict[str, deque] = defaultdict(deque)
 _lock = threading.Lock()
+
+
+def _account_write(request: Request) -> bool:
+    """On the public demo a registered person may save requests and messages on their own requests: nothing else, and
+    without starting the agent (switched off in public mode). Demo personas stay read-only there."""
+    path = request.url.path
+    if request.method != "POST":
+        return False
+    if path not in ("/api/cases", "/api/cases/") and not _OWN_MESSAGE.fullmatch(path):
+        return False
+    from resolver import auth
+    user = auth.session_from(request)
+    return bool(user and user.get("kind") == "account")
+
+
+_OWN_MESSAGE = re.compile(r"/api/cases/\d+/messages")
 
 
 def public_mode_refusal(request: Request) -> JSONResponse | None:
@@ -33,9 +53,16 @@ def public_mode_refusal(request: Request) -> JSONResponse | None:
     path = request.url.path
     if not path.startswith("/api/") or path in PUBLIC_ALLOWED_ADMIN:
         return None
-    if request.method not in READ_METHODS or path.startswith(PUBLIC_BLOCKED_PREFIXES) or "/models" in path:
-        return JSONResponse({"detail": PUBLIC_MESSAGE, "public_mode": True}, status_code=403)
-    return None
+    refused = JSONResponse({"detail": PUBLIC_MESSAGE, "public_mode": True}, status_code=403)
+    if path.startswith(PUBLIC_BLOCKED_PREFIXES) or "/models" in path:
+        return refused
+    if request.method in READ_METHODS:
+        return None
+    if request.headers.get("x-user-id"):          # a demo persona: read-only on the public demo, whatever the route
+        return refused
+    if path.startswith(PUBLIC_ALLOWED_PREFIXES) or _account_write(request):
+        return None
+    return refused
 
 
 def rate_limit_refusal(request: Request) -> JSONResponse | None:

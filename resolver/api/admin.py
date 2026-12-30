@@ -3,7 +3,7 @@ import platform
 import re
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 
 from resolver import auth, config, db, delivery, embeddings, events, workflow
 from resolver.agent import registry
@@ -42,15 +42,26 @@ def health():
 
 
 @router.get("/users")
-def users():
-    """The seeded personas (public: the sign-in screen lists them)."""
-    return db.q("SELECT * FROM users ORDER BY CASE role WHEN 'requester' THEN 0 WHEN 'pm' THEN 1 WHEN 'engineer' "
+def users(request: Request, x_user_id: str | None = Header(default=None)):
+    """The people whose names the app shows. Without signing in: the demo personas (the sign-in screen lists them).
+    Signed in: also the registered people, except on the public demo, where an account sees only itself."""
+    try:
+        me_ = auth.current_user(request, x_user_id)
+    except HTTPException:
+        me_ = None
+    rows = db.q("SELECT * FROM users ORDER BY CASE role WHEN 'requester' THEN 0 WHEN 'pm' THEN 1 WHEN 'engineer' "
                 "THEN 2 WHEN 'compliance' THEN 3 WHEN 'finance' THEN 4 ELSE 5 END, name")
+    # registered people are listed only to registered people (locally); a demo persona never learns who registered
+    shown = [u for u in rows if u.get("kind", "demo") == "demo" or me_ and (
+        u["id"] == me_["id"] or not config.settings.public_mode and not auth.is_persona(me_))]
+    return [auth.public_user(u) for u in shown]
 
 
 @router.get("/me")
 def me(user=User):
-    return {**user, "permissions": sorted(auth.ROLE_PERMISSIONS.get(user["role"], []))}
+    from resolver import accounts
+    extra = accounts.profile(user) if user.get("kind") == "account" else {}
+    return {**auth.public_user(user), **extra, "permissions": sorted(auth.ROLE_PERMISSIONS.get(user["role"], []))}
 
 
 def _summary(text: str, limit: int = 260) -> str:
@@ -163,6 +174,9 @@ def audit(limit: int = 200, before_id: int | None = None, action: str = "", case
         params.append(case_id)
     if failed_only:
         clauses.append("ok = 0")
+    if auth.is_persona(user):   # a demo persona: nothing about registered people or their cases
+        clauses.append(auth.persona_case_filter(user))
+        clauses.append("action NOT LIKE 'account.%' AND (actor_id IS NULL OR actor_id NOT IN (SELECT user_id FROM accounts))")
     if not action.startswith("followups"):
         # Databases from older versions hold one 'followups.run' row per idle minute; the worker now only writes
         # a row when it did something. Hide the idle ones unless someone asks for follow-up entries explicitly.

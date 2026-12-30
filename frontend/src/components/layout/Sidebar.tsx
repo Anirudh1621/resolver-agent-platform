@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3, BookOpen, Check, ChevronsLeft, ChevronsRight, Inbox, KanbanSquare, LayoutDashboard, LogOut, Monitor, Moon,
-  Plus, Search, Settings, ShieldCheck, Sun, type LucideIcon,
+  Plus, Search, Settings, ShieldCheck, Sun, UserRound, type LucideIcon,
 } from "lucide-react";
-import { NavLink } from "react-router";
+import { NavLink, useNavigate } from "react-router";
 import { LogoMark } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +28,8 @@ interface NavItem {
 
 export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
   { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void; mobile?: boolean }) {
-  const { me, users, signIn, signOut, can } = useSession();
+  const { me, users, signIn, signOut, can, isPersona } = useSession();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const shell = useShell();
   const live = useRealtimeStatus();
@@ -148,8 +149,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="w-[260px]">
-            <DropdownMenuLabel>Switch persona</DropdownMenuLabel>
-            {users.map((u) => (
+            {isPersona && <DropdownMenuLabel>Switch persona</DropdownMenuLabel>}
+            {isPersona && users.filter((u) => (u.kind ?? "demo") === "demo").map((u) => (
               <DropdownMenuItem key={u.id} onSelect={() => u.id !== me?.id && signIn(u.id)}>
                 <Avatar name={u.name} id={u.id} size={20} />
                 <span className="min-w-0 flex-1">
@@ -159,6 +160,8 @@ export function Sidebar({ collapsed, onToggle, onNavigate, mobile }:
                 {u.id === me?.id && <Check className="!text-accent" />}
               </DropdownMenuItem>
             ))}
+            {isPersona && <DropdownMenuSeparator />}
+            <DropdownMenuItem onSelect={() => { navigate("/account"); onNavigate?.(); }}><UserRound /> Account</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>Theme</DropdownMenuLabel>
             {themes.map((t) => (

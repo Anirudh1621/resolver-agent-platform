@@ -40,6 +40,13 @@ for (const theme of ["dark", "light"] as const) {
       await page.goto("/api/health");
       await page.evaluate((t) => { localStorage.removeItem("resolver.user"); localStorage.setItem("resolver.theme", t); }, theme);
       await page.goto("/");
+      await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+      expect(await scan(page)).toEqual([]);
+      await page.getByRole("button", { name: "Create an account" }).click();
+      await expect(page.getByRole("heading", { name: "Create an account" })).toBeVisible();
+      expect(await scan(page)).toEqual([]);
+      await page.getByRole("button", { name: "Back to sign in" }).click();
+      await page.getByRole("button", { name: "Explore as guest" }).click();
       await expect(page.getByRole("heading", { name: "Choose a persona" })).toBeVisible();
       expect(await scan(page)).toEqual([]);
     });

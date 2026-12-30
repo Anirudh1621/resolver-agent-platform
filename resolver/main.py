@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from resolver import __version__, demo, web, workflow
-from resolver.api import admin, cases, hitl, insights, knowledge_api, limits, stream
+from resolver.api import accounts_api, admin, cases, hitl, insights, knowledge_api, limits, stream
 
 log = logging.getLogger("resolver.http")
 SECURITY_HEADERS = {
@@ -34,7 +34,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Resolver API", version=__version__, lifespan=lifespan,
               description="Autonomous AI product & engineering platform: cases, agent activity, human approvals, "
-                          "knowledge and analytics. Sign in by sending a persona id in the X-User-Id header.")
+                          "knowledge and analytics. Sign in with an account (session cookie, POST /api/auth/login) or as a demo "
+                          "persona by sending its id in the X-User-Id header.")
 
 
 @app.middleware("http")
@@ -58,6 +59,6 @@ async def observe(request: Request, call_next):
     return response
 
 
-for module in (admin, cases, hitl, insights, knowledge_api, stream):
+for module in (accounts_api, admin, cases, hitl, insights, knowledge_api, stream):
     app.include_router(module.router)
 web.mount(app)  # last: the UI's catch-all route must not shadow the API
